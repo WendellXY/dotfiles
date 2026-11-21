@@ -1,3 +1,7 @@
+# The following lines were added by Docker Desktop to add commands to your PATH.
+export PATH="$PATH:/Users/wendell/.docker/bin"
+# End of Docker Desktop section.
+
 if status is-interactive
     # Commands to run in interactive sessions can go here
 end
@@ -23,3 +27,7 @@ enable_transience
 
 # Rbenv configuration
 status --is-interactive; and source (rbenv init -|psub)
+
+
+# Added by Antigravity CLI installer
+set -gx PATH "/Users/wendell/.local/bin" $PATH
