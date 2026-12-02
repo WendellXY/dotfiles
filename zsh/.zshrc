@@ -36,6 +36,9 @@ export PATH="$HOME/.gem/ruby/3.3.0/bin:$PATH"
 # -------------------------------
 # Autoload functions and modules
 autoload -U compinit; compinit        # Initialize Zsh completion system
+if (( $+commands[senate] )); then
+  source <(senate setup completions zsh)
+fi
 zmodload zsh/complist                 # Enhanced completion features
 autoload -Uz edit-command-line        # Command line editor widget
 zle -N edit-command-line
@@ -119,7 +122,7 @@ fi
 # Atuin: Shell History Manager
 # -------------------------------
 if type atuin &>/dev/null; then
-  eval "$(atuin init zsh --disable-ctrl-r)"
+  eval "$(atuin init zsh)"
 fi
 
 # -------------------------------
