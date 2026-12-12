@@ -4,6 +4,7 @@
   environment.systemPackages = [ pkgs.swiftlint ];
   homebrew = {
     enable = true;
+    taps = [ "0x1306a94/tap" ];
     brews = [
       "tencent-mars-xlog-util"
       "xcbeautify"

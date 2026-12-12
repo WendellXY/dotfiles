@@ -24,7 +24,7 @@ make <component>
 | workstation | Base plus languages, development tools, media utilities and Apple tools on macOS |
 | client | Workstation plus fonts, desktop tools and macOS preferences |
 | warp | Darwin base for wendell with Rust via rustup and Python for gateway health monitoring |
-| tzeentch | Darwin workstation for tzeentch with externally managed gh and Rust |
+| tzeentch | Darwin workstation for tzeentch with Nix-managed gh and rustup |
 
 Generic profiles are exported under darwinConfigurations, nixosConfigurations and nixosModules. Use the host output on Warp to keep its monitoring interpreter.
 

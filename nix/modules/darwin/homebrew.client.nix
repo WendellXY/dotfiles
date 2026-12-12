@@ -32,7 +32,6 @@
       "nikitabobko/tap"
       "olets/tap"
       "playcover/playcover"
-      "0x1306a94/homebrew-tap"
     ];
 
     masApps = {

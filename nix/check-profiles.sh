@@ -23,7 +23,8 @@ for platform in darwin nixos; do
     assert !(hosts ? warp) || (
       excludes base [ "python3" ] &&
       same (names hosts.warp) (base ++ [ "python3" "rustup" ]) &&
-      same (names hosts.tzeentch) (builtins.filter (p: p != "gh" && p != "rustup") dev) &&
+      same (names hosts.tzeentch) dev &&
+      builtins.elem "0x1306a94/tap" (map (t: t.name) hosts.tzeentch.config.homebrew.taps) &&
       hosts.tzeentch.config.system.primaryUser == "tzeentch" &&
       hosts.tzeentch.config.homebrew.casks == [] &&
       hosts.warp.config.system.defaults.dock.autohide == null

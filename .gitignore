@@ -15,3 +15,6 @@ zsh/.zcompcache
 tmux/plugins/
 
 .vscode
+
+zsh/.history
+zsh/.history.*
