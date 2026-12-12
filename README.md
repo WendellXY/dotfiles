@@ -33,3 +33,14 @@ Use `make terminal` for terminal links and `make install` for desktop links. Nei
 Install Homebrew separately before activating workstation or client on macOS. The declarations in nix/modules/darwin/development.nix and homebrew.client.nix generate the Brewfile for `make brew`. Removing a formula from those declarations leaves existing installations intact.
 
 Run `sh nix/check-profiles.sh` from the repository root to check package boundaries. Build without activation using `nix build ./nix#darwinConfigurations.warp.system --no-link` or substitute tzeentch. Review the build before switching.
+
+## Cargo maintenance on Tzeentch
+
+The Tzeentch host imports `nix/modules/darwin/cargo-maintenance.nix`. Switching the host installs both the command and a launchd job. It runs daily at 04:00 local time as the primary user, including when logged out. No Cargo plugin or separate scheduler setup is required.
+
+- Preview with `cargo-maintenance`. Run `cargo-maintenance --apply` for the scheduled behavior.
+- Logs live in `~/Library/Logs/CargoMaintenance/YYYY-MM-DD.log`. Each run reports per-target disk usage and eligible groups.
+- The defaults are 14 days of retention, a 150 GiB combined target budget, a 200 GiB free-space reserve and 30 days of logs. The two disk thresholds produce log warnings. They never shorten retention. Override `dotfiles.cargoMaintenance.{days,budgetGiB,reserveGiB,logDays}` in the host file. Set `enable = false` and switch to remove the job.
+- Discovery covers Cargo-tagged `target` directories next to a Cargo.toml under `~/Developer`, including hidden worktrees. External cache locations, symlinked targets, installed tools, Cargo registry and Git caches are outside scope.
+- The command locks each profile without waiting and skips busy profiles. It ages fingerprint-associated dependency and build artifacts and recognized incremental directories by file access and modification times. It keeps top-level binaries and skips unknown layouts. Builds can regenerate removed caches.
+- Run `python3 nix/tests/cargo-maintenance.py stable 1.99.1` with both toolchains installed to exercise both layouts in temporary workspaces.
