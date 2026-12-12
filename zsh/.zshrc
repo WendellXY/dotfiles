@@ -35,6 +35,11 @@ export PATH="$HOME/.gem/ruby/3.3.0/bin:$PATH"
 # Zsh Autoload and Plugins
 # -------------------------------
 # Autoload functions and modules
+fpath=("$ZDOTDIR/completions" "$ZSHAREDIR/zsh-completions" $fpath)
+if (( $+commands[brew] )); then
+  _brew_share="$(brew --prefix)/share"
+  fpath=("$_brew_share/zsh-abbr" "$_brew_share/zsh-completions" "$_brew_share/zsh/site-functions" $fpath)
+fi
 autoload -U compinit; compinit        # Initialize Zsh completion system
 if (( $+commands[senate] )); then
   source <(senate setup completions zsh)
@@ -52,14 +57,6 @@ for file in "$ZDOTDIR"/functions/*.zsh; do
   source "$file"
 done
 
-# -------------------------------
-# fpath Configuration
-# -------------------------------
-fpath=("$HOME/.config/zsh/completions" $fpath)
-fpath=("$(brew --prefix)/share/zsh/site-functions" $fpath)
-fpath=("$(brew --prefix)/share/zsh-completions" $fpath)
-fpath=("$(brew --prefix)/share/zsh-abbr" $fpath)
-
 # Source external plugins
 source "$ZSHAREDIR/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
 source "$ZDOTDIR/themes/catppuccin_ansi-z-sy-h.zsh"  # Load syntax highlighting
@@ -68,11 +65,14 @@ source "$ZSHAREDIR/zsh-autosuggestions/zsh-autosuggestions.zsh"
 
 source "$ZSHAREDIR/zsh-history-substring-search/zsh-history-substring-search.zsh"
 
-source "$(brew --prefix)/share/zsh-abbr/zsh-abbr.zsh"
-
-source "$(brew --prefix)/share/zsh-autosuggestions-abbreviations-strategy/zsh-autosuggestions-abbreviations-strategy.zsh"
-
-ZSH_AUTOSUGGEST_STRATEGY=( abbreviations $ZSH_AUTOSUGGEST_STRATEGY )
+if [[ -n ${_brew_share:-} && -r $_brew_share/zsh-abbr/zsh-abbr.zsh ]]; then
+  source "$_brew_share/zsh-abbr/zsh-abbr.zsh"
+  if [[ -r $_brew_share/zsh-autosuggestions-abbreviations-strategy/zsh-autosuggestions-abbreviations-strategy.zsh ]]; then
+    source "$_brew_share/zsh-autosuggestions-abbreviations-strategy/zsh-autosuggestions-abbreviations-strategy.zsh"
+    ZSH_AUTOSUGGEST_STRATEGY=( abbreviations $ZSH_AUTOSUGGEST_STRATEGY )
+  fi
+fi
+unset _brew_share
 
 # -------------------------------
 # Zsh Completion Settings

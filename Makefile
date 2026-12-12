@@ -3,9 +3,11 @@ BASE_DIR   :=$(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 ${HOME}/.config:
 	mkdir -p ${HOME}/.config
 
-.PHONY: install brew nix nvim nushell nushell-linux fish zsh fastfetch starship atuin alacritty wezterm kitty warp ghostty zed bat yazi sketchybar aerospace yabai tmux
+.PHONY: install terminal brew nix nvim nushell nushell-linux fish zsh fastfetch starship atuin alacritty wezterm kitty warp ghostty zed bat yazi sketchybar aerospace yabai tmux
 
-install: brew nvim fish zsh fastfetch starship atuin tmux bat yazi kitty wezterm ghostty zed aerospace
+terminal: nvim zsh fastfetch starship atuin tmux bat yazi
+
+install: terminal fish kitty wezterm ghostty zed aerospace
 
 # MARK: nix
 nix: | ${HOME}/.config/nix

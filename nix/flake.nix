@@ -25,7 +25,6 @@
       ...
     }@inputs:
     let
-      username = "wendell";
 
       overlays = [
         inputs.zig.overlays.default
@@ -68,86 +67,51 @@
         inherit inputs nixpkgs;
       };
 
-      commonNixModule = import ./modules/common/nix.nix {
-        inherit overlays username;
+      darwin =
+        username: profile:
+        mkSystem.mkDarwinConfig {
+          modules = [
+            (import ./modules/common/nix.nix { inherit overlays username; })
+            (import ./modules/darwin/home-manager.nix { inherit inputs username; })
+            {
+              system.primaryUser = username;
+              system.stateVersion = 5;
+            }
+            profile
+          ];
+        };
+      linux =
+        profile:
+        let
+          username = "wendell";
+        in
+        {
+          imports = [
+            (import ./modules/common/nix.nix { inherit overlays username; })
+            (import ./modules/nixos/home-manager.nix { inherit inputs username; })
+            (import ./modules/nixos/user.nix { inherit username; })
+            ./modules/nixos/system.nix
+            profile
+          ];
+        };
+      profiles = isDarwin: {
+        base = ./profiles/base.nix;
+        workstation = import ./profiles/workstation.nix isDarwin;
+        client = import ./profiles/client.nix isDarwin;
       };
-
-      commonFontsModule = ./modules/common/fonts.nix;
-
-      darwinHomeManagerModule = import ./modules/darwin/home-manager.nix {
-        inherit inputs username;
-      };
-
-      nixosHomeManagerModule = import ./modules/nixos/home-manager.nix {
-        inherit inputs username;
-      };
-
-      nixosUserModule = import ./modules/nixos/user.nix {
-        inherit username;
-      };
-
-      darwinBaseModule = {
-        imports = [
-          commonNixModule
-          commonFontsModule
-          darwinHomeManagerModule
-          ./modules/darwin/system.nix
-          ./modules/darwin/homebrew.base.nix
-          ./modules/common/packages.base.nix
-        ];
-      };
-
-      darwinClientModule = {
-        imports = [
-          commonNixModule
-          commonFontsModule
-          darwinHomeManagerModule
-          ./modules/darwin/system.nix
-          ./modules/darwin/homebrew.client.nix
-          ./modules/common/packages.client.nix
-        ];
-      };
-
-      nixosBaseModule = {
-        imports = [
-          commonNixModule
-          commonFontsModule
-          nixosHomeManagerModule
-          nixosUserModule
-          ./modules/nixos/system.nix
-          ./modules/common/packages.base.nix
-        ];
-      };
-
-      nixosClientModule = {
-        imports = [
-          commonNixModule
-          commonFontsModule
-          nixosHomeManagerModule
-          nixosUserModule
-          ./modules/nixos/system.nix
-          ./modules/common/packages.client.nix
-        ];
-      };
+      nixosModules = builtins.mapAttrs (_: linux) (profiles false);
     in
     {
-      darwinConfigurations.base = mkSystem.mkDarwinConfig {
-        modules = [ darwinBaseModule ];
+      darwinConfigurations = builtins.mapAttrs (_: darwin "wendell") (profiles true) // {
+        warp = darwin "wendell" ./hosts/warp.nix;
+        tzeentch = darwin "tzeentch" ./hosts/tzeentch.nix;
       };
-
-      darwinConfigurations.client = mkSystem.mkDarwinConfig {
-        modules = [ darwinClientModule ];
-      };
-
-      nixosModules.base = nixosBaseModule;
-      nixosModules.client = nixosClientModule;
-
-      nixosConfigurations.base = mkSystem.mkNixosConfig {
-        modules = [ nixosBaseModule ];
-      };
-
-      nixosConfigurations.client = mkSystem.mkNixosConfig {
-        modules = [ nixosClientModule ];
-      };
+      inherit nixosModules;
+      nixosConfigurations = builtins.mapAttrs (
+        _: module:
+        mkSystem.mkNixosConfig {
+          modules = [ module ];
+        }
+      ) nixosModules;
     };
 }

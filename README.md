@@ -16,11 +16,20 @@ If you prefer to configure only specific tools or applications, you can do so by
 make <component>
 ```
 
-## Homebrew
+## Nix profiles
 
-On macOS, this repo uses nix-darwin's `homebrew.*` options to declare formulae, casks, taps, and Mac App Store apps. Homebrew itself is managed separately from Nix, so you can continue using normal `brew update` and `brew upgrade --cask ...` workflows outside `darwin-rebuild`.
+| Output | Contents |
+| --- | --- |
+| base | Terminal tools and Zsh plugins without a Homebrew dependency |
+| workstation | Base plus languages, development tools, media utilities and Apple tools on macOS |
+| client | Workstation plus fonts, desktop tools and macOS preferences |
+| warp | Darwin base for wendell with Python for gateway health monitoring |
+| tzeentch | Darwin workstation for tzeentch with externally managed gh and Rust |
 
-Manual `brew bundle` commands use the Brewfile generated from these declarations automatically, so the source of truth stays in:
+Generic profiles are exported under darwinConfigurations, nixosConfigurations and nixosModules. Use the host output on Warp to keep its monitoring interpreter.
 
-- `nix/modules/darwin/homebrew.base.nix`
-- `nix/modules/darwin/homebrew.client.nix`
+Use `make terminal` for terminal links and `make install` for desktop links. Neither runs Homebrew. Keep the checkout in place. Home Manager owns ~/.zshenv and sources ~/.config/zsh/.zshenv. Back up any unmanaged ~/.zshenv before activation and link the zsh directory under ~/.config before the first login. Run make terminal after activation to avoid creating a competing ~/.zshenv.
+
+Install Homebrew separately before activating workstation or client on macOS. The declarations in nix/modules/darwin/development.nix and homebrew.client.nix generate the Brewfile for `make brew`. Removing a formula from those declarations leaves existing installations intact.
+
+Run `sh nix/check-profiles.sh` from the repository root to check package boundaries. Build without activation using `nix build ./nix#darwinConfigurations.warp.system --no-link` or substitute tzeentch. Review the build before switching.
