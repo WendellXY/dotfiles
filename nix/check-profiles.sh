@@ -22,7 +22,7 @@ for platform in darwin nixos; do
     assert !(hosts.base.config.homebrew.enable or false);
     assert !(hosts ? warp) || (
       excludes base [ "python3" ] &&
-      same (names hosts.warp) (base ++ [ "python3" ]) &&
+      same (names hosts.warp) (base ++ [ "python3" "rustup" ]) &&
       same (names hosts.tzeentch) (builtins.filter (p: p != "gh" && p != "rustup") dev) &&
       hosts.tzeentch.config.system.primaryUser == "tzeentch" &&
       hosts.tzeentch.config.homebrew.casks == [] &&
