@@ -39,7 +39,7 @@ return {
 			local missing = vim.tbl_filter(function(lang)
 				return not installed[lang]
 			end, ensure_installed)
-			if #missing > 0 then
+			if #missing > 0 and #vim.api.nvim_list_uis() > 0 then
 				ts.install(missing)
 			end
 
