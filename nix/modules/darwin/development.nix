@@ -1,7 +1,10 @@
 { pkgs, ... }:
 
 {
-  environment.systemPackages = [ pkgs.swiftlint ];
+  environment.systemPackages = with pkgs; [
+    swiftlint
+    xcodegen
+  ];
   homebrew = {
     enable = true;
     taps = [ "0x1306a94/tap" ];
