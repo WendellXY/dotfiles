@@ -33,7 +33,8 @@ let
 in
 {
   options.dotfiles.cargoMaintenance = {
-    enable = lib.mkEnableOption "daily cleanup of old Cargo artifacts in projects and temporary tasks";
+    enable = lib.mkEnableOption "cleanup of old Cargo artifacts in projects and temporary tasks";
+    scheduled = lib.mkEnableOption "daily system-wide Cargo maintenance";
     days = setting 14;
     scratchDays = setting 3;
     sccacheGiB = setting 20;
@@ -57,7 +58,7 @@ in
       [profile.test.package."*"]
       debug = 0
     '';
-    launchd.daemons.cargo-maintenance = {
+    launchd.daemons.cargo-maintenance = lib.mkIf cfg.scheduled {
       command = "${tool}/bin/cargo-maintenance --apply";
       serviceConfig = {
         Label = "com.wendellxy.cargo-maintenance";

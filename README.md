@@ -24,6 +24,7 @@ make <component>
 | workstation | Base plus languages, development tools, media utilities and Apple tools on macOS |
 | client | Workstation plus fonts, desktop tools and macOS preferences |
 | warp | Darwin base for wendell with Rust via rustup and Python for gateway health monitoring |
+| changeling | Darwin client for wendell with Cargo maintenance, sccache and Git CLI fetching |
 | tzeentch | Darwin workstation for tzeentch with Nix-managed gh and rustup |
 
 Generic profiles are exported under darwinConfigurations, nixosConfigurations and nixosModules. Use the host output on Warp to keep its monitoring interpreter.
@@ -34,13 +35,13 @@ Install Homebrew separately before activating workstation or client on macOS. Th
 
 Run `sh nix/check-profiles.sh` from the repository root to check package boundaries. Build without activation using `nix build ./nix#darwinConfigurations.warp.system --no-link` or substitute tzeentch. Review the build before switching.
 
-## Cargo maintenance on Tzeentch
+## Cargo maintenance on Tzeentch and Changeling
 
-The Tzeentch host imports `nix/modules/darwin/cargo-maintenance.nix`. Switching the host installs both the command and a launchd job. It runs daily at 04:00 local time as the primary user, including when logged out. No Cargo plugin or separate scheduler setup is required.
+Both hosts import `nix/modules/darwin/cargo-maintenance.nix`. Changeling installs the command only. Run cleanup on demand when the laptop is awake. Its project retention is 30 days, target budget is 250 GiB and local sccache limit is 50 GiB. Only Tzeentch enables the system launchd job at 04:00 local time, including when logged out.
 
-- Preview with `cargo-maintenance`. Run `cargo-maintenance --apply` for the scheduled behavior.
+- Preview with `cargo-maintenance`. Run `cargo-maintenance --apply` to delete eligible artifacts.
 - Logs live in `~/Library/Logs/CargoMaintenance/YYYY-MM-DD.log`. Each run reports per-target disk usage and eligible groups.
-- The defaults are 14 days for projects and Senate worktrees, 3 days for scratch tasks, a 150 GiB combined target budget, a 200 GiB free-space reserve and 30 days of logs. The reserve triggers a warning. Budget pressure triggers early eviction only for indexed central caches, as described below. Override `dotfiles.cargoMaintenance.{days,scratchDays,budgetGiB,reserveGiB,logDays,sccacheGiB}` in the host file. Set `enable = false` and switch to remove the job.
+- The Tzeentch defaults are 14 days for projects and Senate worktrees, 3 days for scratch tasks, a 150 GiB combined target budget, a 200 GiB free-space reserve and 30 days of logs. The reserve triggers a warning. Budget pressure triggers early eviction only for indexed central caches, as described below. Override `dotfiles.cargoMaintenance.{days,scratchDays,budgetGiB,reserveGiB,logDays,sccacheGiB}` in the host file. Set `enable = false` and switch to remove the job.
 - Discovery covers Cargo-tagged `target` directories next to a Cargo.toml under `~/Developer`, including hidden worktrees. The same daemon finds custom output directories with Cargo tags and compiler metadata in `~/.senate/worktrees/*/*`, Claude session scratchpads and recognized tasks in `/private/tmp` (senate-*, accept, acceptsql, acp, recheck, delegate and numbered lab or a-series runs). The combined budget includes those targets.
 - For these additional locations the task and target must be idle. The daemon checks user processes for open files and command references and holds all profile locks during cleanup. A dormant task without open files or path references can appear inactive. Failed process checks skip cleanup. Other external caches, symlinked targets, installed tools, Cargo registry and Git caches are outside scope.
 - The command locks each profile without waiting and skips busy profiles. It ages fingerprint-associated dependency and build artifacts and recognized incremental directories by file access and modification times. It keeps top-level binaries and skips unknown layouts. Builds can regenerate removed caches.
@@ -49,15 +50,17 @@ The Tzeentch host imports `nix/modules/darwin/cargo-maintenance.nix`. Switching 
 
 ### Build isolation and reuse
 
-The Tzeentch system Cargo launcher passes `build.build-dir="{cargo-cache-home}/workstation-build/{workspace-path-hash}"` to ordinary builds, tests, checks and related commands. Final binaries stay in the project's target directory. The first build populates the new cache. Old target directories age in place. A frozen, offline Cargo metadata query records the workspace path under `~/.cargo/workstation-build/index` for cleanup.
+The system Cargo launcher passes `build.build-dir="{cargo-cache-home}/workstation-build/{workspace-path-hash}"` to ordinary builds, tests, checks and related commands. Final binaries stay in the project's target directory. The first build populates the new cache. Old target directories age in place. A frozen, offline Cargo metadata query records the workspace path under `~/.cargo/workstation-build/index` for cleanup.
 
-- Separate worktrees get distinct hashes. Concurrent builds in the same workspace can wait on Cargo's build lock. Give each simultaneous experiment its own `CARGO_TARGET_DIR` or `--target-dir`. The launcher defers to Cargo for explicit paths, project build or target directories, config includes, `--config`, custom Cargo homes and unrecognized subcommands. Direct toolchain invocations bypass the launcher.
+- Separate worktrees get distinct hashes. Keep this isolation even for sequential builds. Sharing a build directory across worktrees can reuse stale binaries from another branch. Concurrent builds in the same workspace can wait on Cargo's build lock. Give each simultaneous experiment its own `CARGO_TARGET_DIR` or `--target-dir`. The launcher defers to Cargo for explicit paths, project build or target directories, config includes, `--config`, custom Cargo homes and unrecognized subcommands. Direct toolchain invocations bypass the launcher.
 - For a cold experiment, use an empty directory for each run and disable compiler caching. For example, run `CARGO_TARGET_DIR="$run/target" CARGO_BUILD_BUILD_DIR="$run/build" RUSTC_WRAPPER= cargo test`. Keep the same settings for subsequent cleanup. Set `CARGO_INCREMENTAL=0` separately if desired. For an experiment without any workstation Cargo settings use a fresh `CARGO_HOME` too.
 - Home Manager supplies `~/.cargo/config.toml`. Dev and test builds default to zero debug information for non-workspace packages, including external path dependencies. Workspace packages keep their project settings. Projects can override individual packages. Release profiles are unchanged.
-- The default Rust compiler wrapper is local sccache with a Unix socket and an independent 20 GiB disk limit under `~/Library/Caches/cargo-sccache`. Inspect with `sccache --show-stats`. Existing explicit Rust compiler wrapper settings take precedence. Incremental builds and final linking can still miss. No remote backend is configured.
-- The daily job counts central and legacy targets together. It considers missing workspaces first, then oldest writes. Mapped central directories become eligible after one idle day when their workspace disappears or the combined budget is exceeded. Otherwise the project and scratch windows apply. Missing mappings use the full project window. A preview shows candidates while applying recomputes pressure after each target. Locks, open files, recent accesses and the retention floor can keep usage above budget. The job never deletes the whole workspace directory.
+- The default Rust compiler wrapper is local sccache with a Unix socket and an independent disk limit (20 GiB on Tzeentch and 50 GiB on Changeling) under `~/Library/Caches/cargo-sccache`. Inspect with `sccache --show-stats`. Existing explicit Rust compiler wrapper settings take precedence. Incremental builds and final linking can still miss. No remote backend is configured.
+- The cleanup command counts central and legacy targets together. It considers missing workspaces first, then oldest writes. Mapped central directories become eligible after one idle day when their workspace disappears or the combined budget is exceeded. Otherwise the project and scratch windows apply. Missing mappings use the full project window. A preview shows candidates while applying recomputes pressure after each target. Locks, open files, recent accesses and the retention floor can keep usage above budget. The job never deletes the whole workspace directory.
 
-To test the candidate without switching, run from the repository root on Tzeentch
+For Changeling use the `changeling` host instead of `client`. Before the first switch, back up the unmanaged `~/.cargo/config.toml` and check that its settings are represented in the generated file. Changeling retains `net.git-fetch-with-cli = true`.
+
+To test the candidate without switching, run from the repository root on Tzeentch (substitute `changeling` and user `wendell` on the MacBook)
 
 ```sh
 system=$(nix build ./nix#darwinConfigurations.tzeentch.system --no-link --print-out-paths)

@@ -103,6 +103,7 @@
     in
     {
       darwinConfigurations = builtins.mapAttrs (_: darwin "wendell") (profiles true) // {
+        changeling = darwin "wendell" ./hosts/changeling.nix;
         warp = darwin "wendell" ./hosts/warp.nix;
         tzeentch = darwin "tzeentch" ./hosts/tzeentch.nix;
       };

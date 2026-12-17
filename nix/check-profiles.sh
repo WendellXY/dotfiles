@@ -23,6 +23,9 @@ for platform in darwin nixos; do
     assert !(hosts ? warp) || (
       excludes base [ "python3" ] &&
       same (names hosts.warp) (base ++ [ "python3" "rustup" ]) &&
+      same (names hosts.changeling) (names hosts.client ++ [ "cargo-maintenance" "cargo" "sccache" ]) &&
+      !(hosts.changeling.config.launchd.daemons ? cargo-maintenance) &&
+      hosts.changeling.config.dotfiles.cargoMaintenance.sccacheGiB == 50 &&
       same (names hosts.tzeentch) (dev ++ [ "cargo-maintenance" "cargo" "sccache" ]) &&
       hosts.tzeentch.config.launchd.daemons.cargo-maintenance.serviceConfig.UserName == "tzeentch" &&
       builtins.elem "0x1306a94/tap" (map (t: t.name) hosts.tzeentch.config.homebrew.taps) &&
