@@ -5,6 +5,8 @@
     (import ../profiles/client.nix true)
   ];
 
+  nix.nixPath = [ "nixpkgs=flake:nixpkgs" ];
+
   dotfiles.cargoMaintenance = {
     enable = true;
     scheduled = false;
