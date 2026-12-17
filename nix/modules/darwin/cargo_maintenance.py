@@ -3,6 +3,7 @@ import argparse
 import contextlib
 import datetime
 import fcntl
+import json
 import os
 from pathlib import Path
 import re
@@ -37,16 +38,16 @@ def targets(root):
             yield t
 
 
-def profiles(t):
+def profiles(t, marker=".cargo-lock"):
     # Native and cross-compiled targets. Never traverse arbitrary build outputs.
     for p in t.iterdir():
         if not directory(p):
             continue
-        if (p / ".cargo-lock").is_file():
+        if (p / marker).is_file():
             yield p
         elif "-" in p.name:
             for child in p.iterdir():
-                if directory(child) and (child / ".cargo-lock").is_file():
+                if directory(child) and (child / marker).is_file():
                     yield child
 
 
@@ -108,10 +109,10 @@ def stale(group, cutoff):
     return True
 
 
-def lock_profile(stack, profile):
+def lock_profile(stack, profile, required=".cargo-lock"):
     for name in LOCKS:
         path = profile / name
-        if not path.is_symlink() and not path.exists() and name != ".cargo-lock":
+        if not path.is_symlink() and not path.exists() and name != required:
             continue
         if path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid():
             raise ValueError("unexpected Cargo lock")
@@ -226,6 +227,100 @@ def scratch_run(tmp, worktrees, args, report):
     return total, failed
 
 
+def workspace_for(root, target):
+    record = root / "index" / (target.parent.name + target.name + ".json")
+    if (not record.is_file() or record.resolve() != record
+            or record.stat().st_uid != os.getuid() or record.stat().st_size > 16384):
+        return None
+    try:
+        value = json.loads(record.read_text())
+        if isinstance(value, str) and value.startswith("/") and not any(c in value for c in "\n\0"):
+            return Path(value)
+    except ValueError:
+        pass
+    return None
+
+
+def central_targets(root):
+    if not directory(root) or root.resolve() != root:
+        return
+    for shard in root.iterdir():
+        if not re.fullmatch("[0-9a-f]{2}", shard.name) or not directory(shard):
+            continue
+        for t in shard.iterdir():
+            if not re.fullmatch("[0-9a-f]{14}", t.name) or not directory(t):
+                continue
+            tag = t / "CACHEDIR.TAG"
+            meta = t / ".rustc_info.json"
+            if (tag.is_file() and not tag.is_symlink() and tag.stat().st_size < 4096
+                    and tag.read_bytes().splitlines()[:1] == [TAG]
+                    and meta.is_file() and not meta.is_symlink()):
+                yield t
+
+
+def last_write(target):
+    latest = 0
+    for path, info in entries(target):
+        if info.st_uid != os.getuid() or path.name in {".git", "Cargo.toml"}:
+            return float("inf")
+        latest = max(latest, info.st_mtime)
+    return latest
+
+
+def central_sweep(target, workspace, cutoff, apply):
+    with contextlib.ExitStack() as stack:
+        found = list(profiles(target, ".cargo-build-lock"))
+        for profile in found:
+            lock_profile(stack, profile, ".cargo-build-lock")
+        if last_write(target) >= cutoff or busy(target) or (workspace and busy(workspace)):
+            return 0
+        return sum(remove_groups(p, cutoff, apply) for p in found)
+
+
+def central_run(root, total, args, report):
+    # Budget pressure only shortens retention for indexed, idle central caches.
+    now = time.time()
+    pending = []
+    failed = False
+    for t in central_targets(root):
+        try:
+            before = size(t)
+            total += before
+            workspace = workspace_for(root, t)
+            missing = False
+            if workspace:
+                try:
+                    workspace.stat()
+                except FileNotFoundError:
+                    missing = True
+            pending.append((not missing, last_write(t), t, workspace, before))
+        except OSError as error:
+            report(f"skipped {t}: {error}")
+            failed = True
+    for present, stamp, t, workspace, before in sorted(pending):
+        pressure = total > args.budget * GIB
+        days = args.days
+        if workspace:
+            if not present or pressure:
+                days = 1
+            elif workspace.is_relative_to("/private/tmp") or workspace.is_relative_to("/tmp"):
+                days = args.scratch_days
+        cutoff = now - days * 86400
+        count = 0
+        try:
+            if stamp < cutoff:
+                count = central_sweep(t, workspace, cutoff, args.apply)
+            after = size(t) if count and args.apply else before
+            total -= before - after
+            report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups")
+        except BlockingIOError:
+            report(f"busy, skipped {t}")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            report(f"skipped {t}: {error}")
+            failed = True
+    return total, failed
+
+
 def run(root, args, report):
     cutoff = time.time() - args.days * 86400
     total = 0
@@ -249,10 +344,12 @@ def run(root, args, report):
         extra, errors = scratch_run(Path("/private/tmp"), root.parent / ".senate/worktrees", args, report)
         total += extra
         failed |= errors
+        total, errors = central_run(root.parent / ".cargo/workstation-build", total, args, report)
+        failed |= errors
     free = shutil.disk_usage(root).free
     report(f"targets {total/GIB:.2f} GiB, free {free/GIB:.2f} GiB")
     if total > args.budget * GIB or free < args.reserve * GIB:
-        report("WARNING disk threshold crossed, keeping the retention window")
+        report("WARNING disk threshold crossed, retaining protected caches")
     return int(failed)
 
 

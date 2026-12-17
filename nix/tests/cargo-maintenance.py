@@ -23,6 +23,7 @@ def exercise(version, home):
     (project / "src").mkdir()
     (project / "src/main.rs").write_text("fn main() {}")
     target = project / "target"
+    build_env = dict(os.environ, CARGO_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(target), RUSTC_WRAPPER="")
     debug = target / "debug"
     logs = home / "Library/Logs/CargoMaintenance"
 
@@ -32,7 +33,7 @@ def exercise(version, home):
              "--reserve", "1000000", "--logs", "30", *args],
             env={**os.environ, "HOME": str(home)}, text=True)
 
-    subprocess.run(cargo, cwd=project, check=True)
+    subprocess.run(cargo, cwd=project, env=build_env, check=True)
     assert "0 eligible groups" in check("--apply")
     assert "WARNING" in check()
     (logs / "2000-01-01.log").touch()
@@ -57,7 +58,7 @@ def exercise(version, home):
             panic!("test timeout")
         }
     """)
-    proc = subprocess.Popen(cargo, cwd=project)
+    proc = subprocess.Popen(cargo, cwd=project, env=build_env)
     try:
         deadline = time.monotonic() + 30
         while not (project / "busy").exists():
@@ -84,7 +85,7 @@ def exercise(version, home):
     age(target)
     print(version, check("--apply").strip())
     assert not unit.exists() and (debug / "demo").exists() and (debug / "keep.txt").exists()
-    subprocess.run(cargo, cwd=project, check=True)
+    subprocess.run(cargo, cwd=project, env=build_env, check=True)
     assert any(debug.glob(".fingerprint/demo-*")) or any((debug / "build/demo").glob("*/fingerprint"))
     subprocess.run([debug / "demo"], check=True)
     print(version, "rebuild OK")

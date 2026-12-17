@@ -8,6 +8,17 @@ let
   cfg = config.dotfiles.cargoMaintenance;
   user = config.system.primaryUser;
   home = config.users.users.${user}.home;
+  sccache = pkgs.writeShellScriptBin "sccache" ''
+    export SCCACHE_CACHE_SIZE="''${SCCACHE_CACHE_SIZE:-${toString cfg.sccacheGiB}G}"
+    export SCCACHE_DIR="''${SCCACHE_DIR:-$HOME/Library/Caches/cargo-sccache}"
+    if [ -z "$SCCACHE_SERVER_PORT" ]; then
+      export SCCACHE_SERVER_UDS="''${SCCACHE_SERVER_UDS:-$HOME/Library/Caches/cargo-sccache.sock}"
+    fi
+    exec ${pkgs.sccache}/bin/sccache "$@"
+  '';
+  cargo = pkgs.writeShellScriptBin "cargo" ''
+    exec ${pkgs.python3}/bin/python3 -I ${./cargo_workstation.py} ${pkgs.rustup}/bin/cargo "$@"
+  '';
   tool = pkgs.writeShellScriptBin "cargo-maintenance" ''
     exec ${pkgs.python3}/bin/python3 -I ${./cargo_maintenance.py} \
       --days ${toString cfg.days} --scratch-days ${toString cfg.scratchDays} --budget ${toString cfg.budgetGiB} \
@@ -25,12 +36,27 @@ in
     enable = lib.mkEnableOption "daily cleanup of old Cargo artifacts in projects and temporary tasks";
     days = setting 14;
     scratchDays = setting 3;
+    sccacheGiB = setting 20;
     budgetGiB = setting 150;
     reserveGiB = setting 200;
     logDays = setting 30;
   };
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = [ tool ];
+    environment.systemPackages = [
+      tool
+      sccache
+      (lib.hiPrio cargo)
+    ];
+    home-manager.users.${user}.home.file.".cargo/config.toml".text = ''
+      [build]
+      rustc-wrapper = "${sccache}/bin/sccache"
+
+      [profile.dev.package."*"]
+      debug = 0
+
+      [profile.test.package."*"]
+      debug = 0
+    '';
     launchd.daemons.cargo-maintenance = {
       command = "${tool}/bin/cargo-maintenance --apply";
       serviceConfig = {
