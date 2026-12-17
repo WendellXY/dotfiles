@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import stat
+import subprocess
 import time
 
 GIB = 1024**3
@@ -107,27 +108,35 @@ def stale(group, cutoff):
     return True
 
 
+def lock_profile(stack, profile):
+    for name in LOCKS:
+        path = profile / name
+        if not path.is_symlink() and not path.exists() and name != ".cargo-lock":
+            continue
+        if path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid():
+            raise ValueError("unexpected Cargo lock")
+        lock = stack.enter_context(path.open("r+b"))
+        # Hold the Cargo locks across the age check and removal.
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
 def sweep(profile, cutoff, apply):
-    count = 0
     with contextlib.ExitStack() as stack:
-        for name in LOCKS:
-            path = profile / name
-            if not path.exists() and name != ".cargo-lock":
-                continue
-            if path.is_symlink() or not path.is_file():
-                raise ValueError("unexpected Cargo lock")
-            lock = stack.enter_context(path.open("r+b"))
-            # Hold the Cargo locks across the age check and removal.
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        for group in list(groups(profile)):
-            if stale(group, cutoff):
-                count += 1
-                if apply:
-                    for item in group:
-                        if item.is_dir():
-                            shutil.rmtree(item)
-                        else:
-                            item.unlink()
+        lock_profile(stack, profile)
+        return remove_groups(profile, cutoff, apply)
+
+
+def remove_groups(profile, cutoff, apply):
+    count = 0
+    for group in list(groups(profile)):
+        if stale(group, cutoff):
+            count += 1
+            if apply:
+                for item in group:
+                    if item.is_dir():
+                        shutil.rmtree(item)
+                    else:
+                        item.unlink()
     return count
 
 
@@ -140,6 +149,81 @@ def size(t):
             seen.add(key)
             total += info.st_blocks * 512
     return total
+
+
+def tasks(tmp, worktrees, days, scratch_days):
+    uid = os.getuid()
+    for task in tmp.iterdir():
+        if re.fullmatch(r'(?:senate-[\w-]+|acceptsql|accept|acp|recheck|delegate|a[0-9]+|lab[0-9]+)[.-][A-Za-z0-9]{6,12}', task.name):
+            yield task, scratch_days
+    sessions = tmp / f'claude-{uid}/s'
+    if sessions.is_dir() and sessions.resolve() == sessions:
+        for session in sessions.iterdir():
+            if session.name.isdecimal():
+                yield session / 'scratchpad', scratch_days
+    if worktrees.is_dir() and worktrees.resolve() == worktrees:
+        for tree in worktrees.glob('*/*'):
+            yield tree, days
+
+
+def scratch_targets(task):
+    for base, dirs, files in os.walk(task):
+        dirs[:] = [d for d in dirs if d not in {'.git', '.cargo', '.rustup', 'node_modules', 'registry'}]
+        if 'CACHEDIR.TAG' in files and '.rustc_info.json' in files:
+            dirs.clear()
+            t = Path(base)
+            tag = t / 'CACHEDIR.TAG'
+            if (t.resolve() == t and not tag.is_symlink() and tag.is_file()
+                    and tag.stat().st_size < 4096 and tag.read_bytes().splitlines()[:1] == [TAG]
+                    and 'Cargo.toml' not in files and not (t / '.git').exists()):
+                yield t
+
+
+def busy(task):
+    uid = os.getuid()
+    paths = subprocess.check_output(['/usr/sbin/lsof', '-nP', '-a', '-u', str(uid), '-p', f'^{os.getpid()}', '-Fn'])
+    args = subprocess.check_output(['/bin/ps', '-ww', '-U', str(uid), '-o', 'command='])
+    return os.fsencode(str(task).removeprefix('/private')) in paths + args
+
+
+def scratch_sweep(task, target, cutoff, apply):
+    with contextlib.ExitStack() as stack:
+        found = list(profiles(target))
+        for profile in found:
+            lock_profile(stack, profile)
+        for path, info in entries(target):
+            if (info.st_uid != os.getuid() or info.st_mtime >= cutoff
+                    or path.name in {".git", "Cargo.toml"}):
+                return 0
+        if busy(task):
+            return 0
+        return sum(remove_groups(profile, cutoff, apply) for profile in found)
+
+
+def scratch_run(tmp, worktrees, args, report):
+    total = 0
+    failed = False
+    for task, days in tasks(tmp, worktrees, args.days, args.scratch_days):
+        cutoff = time.time() - days * 86400
+        try:
+            if not directory(task) or task.resolve() != task or task.stat().st_uid != os.getuid():
+                continue
+            idle = task.stat().st_mtime < cutoff
+            for t in scratch_targets(task):
+                before = size(t)
+                count = 0
+                try:
+                    if idle and not busy(task):
+                        count = scratch_sweep(task, t, cutoff, args.apply)
+                except BlockingIOError:
+                    report(f"busy, skipped {t}")
+                after = size(t) if count and args.apply else before
+                total += after
+                report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            report(f"skipped {task}: {error}")
+            failed = True
+    return total, failed
 
 
 def run(root, args, report):
@@ -161,6 +245,10 @@ def run(root, args, report):
         except (OSError, ValueError) as error:
             report(f"skipped {t!s}: {error}")
             failed = True
+    if args.scratch_days:
+        extra, errors = scratch_run(Path("/private/tmp"), root.parent / ".senate/worktrees", args, report)
+        total += extra
+        failed |= errors
     free = shutil.disk_usage(root).free
     report(f"targets {total/GIB:.2f} GiB, free {free/GIB:.2f} GiB")
     if total > args.budget * GIB or free < args.reserve * GIB:
@@ -173,7 +261,10 @@ def main():
     parser.add_argument("--apply", action="store_true", help="delete eligible groups (default: preview)")
     for key in ("days", "budget", "reserve", "logs"):
         parser.add_argument("--" + key, required=True, type=int)
+    parser.add_argument("--scratch-days", type=int)
     args = parser.parse_args()
+    if args.scratch_days is not None and args.scratch_days < 1:
+        parser.error("scratch retention must be positive")
     if min(args.days, args.budget, args.reserve, args.logs) < 1 or os.getuid() == 0:
         parser.error("run as the workstation user with positive thresholds")
     home = Path.home()

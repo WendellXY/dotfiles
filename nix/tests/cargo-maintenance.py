@@ -90,7 +90,60 @@ def exercise(version, home):
     print(version, "rebuild OK")
 
 
+def scratch(home):
+    import runpy
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    mod = runpy.run_path(str(script))
+    run = mod["scratch_run"]
+    tmp = home / "tmp"
+    trees = home / "trees"
+    args = SimpleNamespace(days=14, scratch_days=3, apply=False)
+
+    def check():
+        assert not run(tmp, trees, args, print)[1]
+
+    def fixture(task):
+        target = task / "custom-output"
+        group = target / "debug/incremental/demo-123456789abc"
+        group.mkdir(parents=True)
+        (group / "s-1.lock").touch()
+        (target / "debug/.cargo-lock").touch()
+        (target / ".rustc_info.json").touch()
+        (target / "CACHEDIR.TAG").write_bytes(mod["TAG"])
+        age(task)
+        four = time.time() - 4 * 86400
+        os.utime(task, (four, four))
+        return group
+
+    task = tmp / "senate-test.abc123"
+    group = fixture(task)
+    other = fixture(tmp / "unrelated.abc123")
+    tree = fixture(trees / "senate/branch")
+    custom = fixture(tmp / f"claude-{os.getuid()}/s/123/scratchpad")
+    with patch.dict(run.__globals__, busy=lambda task: False):
+        check()
+        assert group.exists()
+        args.apply = True
+        with (group.parents[1] / ".cargo-lock").open() as lock:
+            mod["fcntl"].flock(lock, mod["fcntl"].LOCK_EX)
+            check()
+            assert group.exists() and not custom.exists() and tree.exists()
+        os.utime(group, None)
+        check()
+        assert group.exists()
+        age(task)
+        with patch.dict(run.__globals__, busy=lambda task: True):
+            check()
+            assert group.exists()
+        check()
+        assert not group.exists() and other.exists() and tree.exists()
+
+
 if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as temp:
+        scratch(Path(temp).resolve())
     for version in sys.argv[1:] or ["stable"]:
         with tempfile.TemporaryDirectory() as temp:
             exercise(version, Path(temp))

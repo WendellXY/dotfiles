@@ -10,7 +10,7 @@ let
   home = config.users.users.${user}.home;
   tool = pkgs.writeShellScriptBin "cargo-maintenance" ''
     exec ${pkgs.python3}/bin/python3 -I ${./cargo_maintenance.py} \
-      --days ${toString cfg.days} --budget ${toString cfg.budgetGiB} \
+      --days ${toString cfg.days} --scratch-days ${toString cfg.scratchDays} --budget ${toString cfg.budgetGiB} \
       --reserve ${toString cfg.reserveGiB} --logs ${toString cfg.logDays} "$@"
   '';
   setting =
@@ -22,8 +22,9 @@ let
 in
 {
   options.dotfiles.cargoMaintenance = {
-    enable = lib.mkEnableOption "daily cleanup of old Cargo artifacts under ~/Developer";
+    enable = lib.mkEnableOption "daily cleanup of old Cargo artifacts in projects and temporary tasks";
     days = setting 14;
+    scratchDays = setting 3;
     budgetGiB = setting 150;
     reserveGiB = setting 200;
     logDays = setting 30;
