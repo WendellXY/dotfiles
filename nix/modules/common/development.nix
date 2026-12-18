@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 {
   environment.systemPackages = with pkgs; [
     direnv
@@ -10,7 +10,8 @@
     nixfmt
     go
     lua
-    luajit
+    # Both packages provide bin/lua on Darwin. Keep LuaJIT available as luajit.
+    (if stdenv.hostPlatform.isDarwin then lib.lowPrio luajit else luajit)
     nodejs
     pnpm
     python3

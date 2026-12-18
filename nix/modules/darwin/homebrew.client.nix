@@ -21,7 +21,6 @@
       "imageoptim"
       "figma"
       "github"
-      "obsidian"
       # "ollama-app"
       "playcover-community"
       "sf-symbols"
