@@ -19,7 +19,7 @@ def exercise(home, version):
                CARGO_HOME=str(home / ".cargo"), RUSTUP_HOME=str(Path.home() / ".rustup"),
                TMPDIR=str(home), RUSTUP_TOOLCHAIN=version)
     (home / ".cargo").mkdir()
-    (home / "Library/Caches").mkdir(parents=True)
+    caches = home / "Library/Caches"
     (home / "Developer").mkdir()
     root = home / ".cargo/workstation-build"
     project = home / "Developer/demo"
@@ -68,8 +68,19 @@ def exercise(home, version):
     build(RUSTC_WRAPPER="")
     assert (home / "custom/debug/build").is_dir() and not root.exists()
     local.unlink()
+    # The disabled builds above must leave a fresh HOME untouched.
+    assert not caches.exists()
+    custom = dict(SCCACHE_SERVER_UDS=str(home / "custom.sock"), SCCACHE_DIR=str(home / "cache"))
+    try:
+        call("sccache", "--start-server", **custom)
+        assert (home / "custom.sock").is_socket() and not caches.exists()
+    finally:
+        if (home / "custom.sock").is_socket():
+            call("sccache", "--stop-server", **custom)
     try:
         build("--target-dir", str(home / "A"), CARGO_INCREMENTAL="0")
+        assert (caches / "cargo-sccache.sock").is_socket()
+        assert (caches / "cargo-sccache").is_dir()
         hits = stats()
         build("--target-dir", str(home / "B"), CARGO_INCREMENTAL="0")
         assert stats() > hits

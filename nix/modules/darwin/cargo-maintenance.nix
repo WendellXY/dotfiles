@@ -11,8 +11,12 @@ let
   sccache = pkgs.writeShellScriptBin "sccache" ''
     export SCCACHE_CACHE_SIZE="''${SCCACHE_CACHE_SIZE:-${toString cfg.sccacheGiB}G}"
     export SCCACHE_DIR="''${SCCACHE_DIR:-$HOME/Library/Caches/cargo-sccache}"
-    if [ -z "$SCCACHE_SERVER_PORT" ]; then
-      export SCCACHE_SERVER_UDS="''${SCCACHE_SERVER_UDS:-$HOME/Library/Caches/cargo-sccache.sock}"
+    if [ -z "$SCCACHE_SERVER_PORT" ] && [ -z "$SCCACHE_SERVER_UDS" ]; then
+      # A disposable HOME may not have the macOS cache hierarchy yet.
+      if [ ! -d "$HOME/Library/Caches" ]; then
+        (umask 077; /bin/mkdir -p "$HOME/Library/Caches") || exit 1
+      fi
+      export SCCACHE_SERVER_UDS="$HOME/Library/Caches/cargo-sccache.sock"
     fi
     exec ${pkgs.sccache}/bin/sccache "$@"
   '';
