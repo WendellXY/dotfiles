@@ -1,10 +1,12 @@
 """Integration test. All writes and cleanup happen under a temporary home."""
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import time
+from unittest.mock import patch
 
 script = Path(__file__).resolve().parents[1] / "modules/darwin/cargo_maintenance.py"
 old = time.time() - 16 * 86400
@@ -65,6 +67,17 @@ def exercise(version, home):
             assert proc.poll() is None and time.monotonic() < deadline
             time.sleep(0.05)
         assert "busy, skipped" in check("--apply") and unit.exists()
+        # Exercise the scratch lock even if process discovery misses this build.
+        mod = runpy.run_path(str(script))
+        sweep = mod["scratch_sweep"]
+        with patch.dict(sweep.__globals__, busy=lambda task: False):
+            try:
+                sweep(project.resolve(), target.resolve(), time.time() + 3600, True)
+            except BlockingIOError:
+                pass
+            else:
+                raise AssertionError("active Cargo profile was not locked")
+        assert unit.exists()
     finally:
         (project / "resume").touch()
         assert proc.wait(timeout=30) == 0
@@ -92,18 +105,16 @@ def exercise(version, home):
 
 
 def scratch(home):
-    import runpy
     from types import SimpleNamespace
-    from unittest.mock import patch
 
     mod = runpy.run_path(str(script))
-    run = mod["scratch_run"]
+    run = mod["cache_run"]
     tmp = home / "tmp"
     trees = home / "trees"
-    args = SimpleNamespace(days=14, scratch_days=3, apply=False)
+    args = SimpleNamespace(days=14, scratch_days=3, pressure_hours=24, budget=250, apply=False)
 
     def check():
-        assert not run(tmp, trees, args, print)[1]
+        assert not run(home / "central", 0, args, print, mod["tasks"](tmp, trees))[1]
 
     def fixture(task):
         target = task / "custom-output"
@@ -121,6 +132,8 @@ def scratch(home):
     task = tmp / "senate-test.abc123"
     group = fixture(task)
     other = fixture(tmp / "unrelated.abc123")
+    (other.parents[2] / "CACHEDIR.TAG").write_text("not Cargo")
+    age(tmp / "unrelated.abc123")
     tree = fixture(trees / "senate/branch")
     custom = fixture(tmp / f"claude-{os.getuid()}/s/123/scratchpad")
     with patch.dict(run.__globals__, busy=lambda task: False):
@@ -142,9 +155,85 @@ def scratch(home):
         assert not group.exists() and other.exists() and tree.exists()
 
 
+
+def pressure(home):
+    from types import SimpleNamespace
+
+    m = runpy.run_path(str(script))
+    run = m["cache_run"]
+    tmp = home / "tmp"
+    trees = home / "trees"
+    central = home / "central"
+    args = SimpleNamespace(days=14, scratch_days=1, budget=1, pressure_hours=6, apply=True)
+
+    def cache(task, hours, marker=".cargo-lock"):
+        t = task / "target"
+        group = t / "debug/incremental/demo-123456789abc"
+        group.mkdir(parents=True)
+        (group / "s-1.lock").write_bytes(b"test" * 4096)
+        (t / "debug" / marker).touch()
+        (t / "CACHEDIR.TAG").write_bytes(m["TAG"])
+        manifest = t / "package/demo/Cargo.toml"
+        manifest.parent.mkdir(parents=True)
+        manifest.touch()
+        stamp = time.time() - hours * 3600
+        for path in [*task.rglob("*"), task]:
+            os.utime(path, (stamp, stamp))
+        return group
+
+    def check(total=0):
+        return run(central, total, args, print, m["tasks"](tmp, trees))
+
+    oldest = cache(tmp / "sins-s47.random", 12)
+    newer = cache(tmp / "arbitrary", 8, ".cargo-build-lock")
+    recent = cache(tmp / "recent", 5)
+    worktree = cache(trees / "project/tree", 48)
+    external = cache(home / "outside", 100)
+    (tmp / "linked").symlink_to(home / "outside", target_is_directory=True)
+    # A tagged directory without Cargo locks is never sufficient.
+    invalid = cache(tmp / "invalid", 100)
+    (invalid.parents[1] / ".cargo-lock").unlink()
+    age(tmp / "invalid")
+    assert list(m["scratch_targets"](tmp / "invalid")) == []
+    assert list(m["scratch_targets"](tmp / "sins-s47.random")) == [oldest.parents[2]]
+    # Hold the task open outside its target without taking any Cargo locks.
+    with subprocess.Popen(["/bin/cat"], cwd=oldest.parents[3], stdin=subprocess.PIPE) as proc:
+        assert m["busy"](oldest.parents[3])
+        assert not m["scratch_sweep"](oldest.parents[3], oldest.parents[2], time.time(), True)
+        assert oldest.exists()
+    with patch.dict(run.__globals__, busy=lambda task: False):
+        # Check independent normal expiry below budget.
+        expired = cache(tmp / "old", 25)
+        baseline, failed = check()
+        assert not failed and oldest.exists() and newer.exists() and not expired.exists()
+        # Central bytes alone tip the combined inventory over budget.
+        shard = central / "aa" / ("b" * 14)
+        shard.mkdir(parents=True)
+        (shard / ".rustc_info.json").write_bytes(b"x" * 4096)
+        (shard / "CACHEDIR.TAG").write_bytes(m["TAG"])
+        extra = m["GIB"] - baseline
+        args.apply = False
+        assert check(extra)[0] > m["GIB"] and oldest.exists()
+        args.apply = True
+        assert check(extra)[0] <= m["GIB"]
+        assert not oldest.exists() and newer.exists()
+        assert (oldest.parents[2] / "package/demo/Cargo.toml").exists()
+        args.scratch_days, args.pressure_hours = 3, 24
+        check(m["GIB"])
+        assert newer.exists()
+        args.scratch_days, args.pressure_hours = 1, 6
+        check(m["GIB"])
+        assert not newer.exists() and recent.exists() and worktree.exists()
+        assert external.exists() and invalid.exists()
+        assert not check()[1]
+    print("discovery, pressure, oldest first, task activity and isolation OK")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         scratch(Path(temp).resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        pressure(Path(temp).resolve())
     for version in sys.argv[1:] or ["stable"]:
         with tempfile.TemporaryDirectory() as temp:
             exercise(version, Path(temp))

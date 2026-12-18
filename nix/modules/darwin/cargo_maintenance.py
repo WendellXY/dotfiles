@@ -5,6 +5,7 @@ import datetime
 import fcntl
 import json
 import os
+from enum import IntEnum
 from pathlib import Path
 import re
 import shutil
@@ -116,7 +117,7 @@ def lock_profile(stack, profile, required=".cargo-lock"):
             continue
         if path.is_symlink() or not path.is_file() or path.stat().st_uid != os.getuid():
             raise ValueError("unexpected Cargo lock")
-        lock = stack.enter_context(path.open("r+b"))
+        lock = stack.enter_context(os.fdopen(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "r+b"))
         # Hold the Cargo locks across the age check and removal.
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
@@ -152,32 +153,62 @@ def size(t):
     return total
 
 
-def tasks(tmp, worktrees, days, scratch_days):
-    uid = os.getuid()
+def owned_dir(path):
+    try:
+        return directory(path) and path.resolve() == path and path.stat().st_uid == os.getuid()
+    except OSError:
+        # A concurrent temporary task may already have removed its directory.
+        return False
+
+
+def tasks(tmp, worktrees):
+    sessions = tmp / f"claude-{os.getuid()}" / "s"
     for task in tmp.iterdir():
-        if re.fullmatch(r'(?:senate-[\w-]+|acceptsql|accept|acp|recheck|delegate|a[0-9]+|lab[0-9]+)[.-][A-Za-z0-9]{6,12}', task.name):
-            yield task, scratch_days
-    sessions = tmp / f'claude-{uid}/s'
-    if sessions.is_dir() and sessions.resolve() == sessions:
+        if task != sessions.parent and owned_dir(task):
+            yield task, True
+    if owned_dir(sessions):
         for session in sessions.iterdir():
-            if session.name.isdecimal():
-                yield session / 'scratchpad', scratch_days
-    if worktrees.is_dir() and worktrees.resolve() == worktrees:
-        for tree in worktrees.glob('*/*'):
-            yield tree, days
+            scratch = session / "scratchpad"
+            if session.name.isdecimal() and owned_dir(scratch):
+                yield scratch, True
+    if owned_dir(worktrees):
+        for tree in worktrees.glob("*/*"):
+            if owned_dir(tree):
+                yield tree, False
+
+
+def scratch_profiles(target):
+    # Combined target directories and split build directories have different locks.
+    found = {}
+    for marker in (".cargo-lock", ".cargo-build-lock"):
+        for profile in profiles(target, marker):
+            found.setdefault(profile, marker)
+    return found
+
+
+def scratch_cache(t):
+    tag = t / "CACHEDIR.TAG"
+    if (not owned_dir(t) or tag.is_symlink() or not tag.is_file()
+            or tag.stat().st_uid != os.getuid() or tag.stat().st_size >= 4096
+            or tag.read_bytes().splitlines()[:1] != [TAG]
+            or (t / "Cargo.toml").exists() or (t / ".git").exists()):
+        return False
+    # CARGO_CACHE_RUSTC_INFO=0 suppresses .rustc_info.json. A cache tag
+    # alone is generic, so require a Cargo lock and recognizable layout.
+    return any(directory(profile / name)
+               for profile in scratch_profiles(t)
+               for name in ("build", "incremental", ".fingerprint", "deps"))
 
 
 def scratch_targets(task):
     for base, dirs, files in os.walk(task):
-        dirs[:] = [d for d in dirs if d not in {'.git', '.cargo', '.rustup', 'node_modules', 'registry'}]
-        if 'CACHEDIR.TAG' in files and '.rustc_info.json' in files:
+        t = Path(base)
+        if "CACHEDIR.TAG" in files and scratch_cache(t):
             dirs.clear()
-            t = Path(base)
-            tag = t / 'CACHEDIR.TAG'
-            if (t.resolve() == t and not tag.is_symlink() and tag.is_file()
-                    and tag.stat().st_size < 4096 and tag.read_bytes().splitlines()[:1] == [TAG]
-                    and 'Cargo.toml' not in files and not (t / '.git').exists()):
-                yield t
+            yield t
+            continue
+        dirs[:] = [d for d in dirs if d not in {".git", ".cargo", ".rustup", "node_modules", "registry"}
+                   and not (t / d).is_symlink() and (t / d).stat().st_uid == os.getuid()]
 
 
 def busy(task):
@@ -188,43 +219,16 @@ def busy(task):
 
 
 def scratch_sweep(task, target, cutoff, apply):
+    if not owned_dir(task) or not scratch_cache(target) or busy(task):
+        return 0
     with contextlib.ExitStack() as stack:
-        found = list(profiles(target))
-        for profile in found:
-            lock_profile(stack, profile)
-        for path, info in entries(target):
-            if (info.st_uid != os.getuid() or info.st_mtime >= cutoff
-                    or path.name in {".git", "Cargo.toml"}):
-                return 0
-        if busy(task):
+        found = scratch_profiles(target)
+        for profile, marker in found.items():
+            lock_profile(stack, profile, marker)
+        if (last_write(target, scratch=True) >= cutoff or task.stat().st_mtime >= cutoff
+                or not scratch_cache(target) or scratch_profiles(target) != found or busy(task)):
             return 0
         return sum(remove_groups(profile, cutoff, apply) for profile in found)
-
-
-def scratch_run(tmp, worktrees, args, report):
-    total = 0
-    failed = False
-    for task, days in tasks(tmp, worktrees, args.days, args.scratch_days):
-        cutoff = time.time() - days * 86400
-        try:
-            if not directory(task) or task.resolve() != task or task.stat().st_uid != os.getuid():
-                continue
-            idle = task.stat().st_mtime < cutoff
-            for t in scratch_targets(task):
-                before = size(t)
-                count = 0
-                try:
-                    if idle and not busy(task):
-                        count = scratch_sweep(task, t, cutoff, args.apply)
-                except BlockingIOError:
-                    report(f"busy, skipped {t}")
-                after = size(t) if count and args.apply else before
-                total += after
-                report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups")
-        except (OSError, ValueError, subprocess.SubprocessError) as error:
-            report(f"skipped {task}: {error}")
-            failed = True
-    return total, failed
 
 
 def workspace_for(root, target):
@@ -258,10 +262,13 @@ def central_targets(root):
                 yield t
 
 
-def last_write(target):
+def last_write(target, scratch=False):
     latest = 0
     for path, info in entries(target):
-        if info.st_uid != os.getuid() or path.name in {".git", "Cargo.toml"}:
+        if info.st_uid != os.getuid() or path.name == ".git":
+            return float("inf")
+        # Cargo package exports contain manifests. Never sweep package/ itself.
+        if path.name == "Cargo.toml" and not (scratch and path.is_relative_to(target / "package")):
             return float("inf")
         latest = max(latest, info.st_mtime)
     return latest
@@ -277,11 +284,29 @@ def central_sweep(target, workspace, cutoff, apply):
         return sum(remove_groups(p, cutoff, apply) for p in found)
 
 
-def central_run(root, total, args, report):
-    # Budget pressure only shortens retention for indexed, idle central caches.
+class Priority(IntEnum):
+    ORPHAN = 0
+    TEMPORARY = 1
+    CENTRAL = 2
+    WORKTREE = 3
+
+
+def cache_run(root, total, args, report, scratch_tasks=()):
+    # Account for all roots before selecting any early eviction candidates.
     now = time.time()
     pending = []
     failed = False
+    for task, temporary in scratch_tasks:
+        try:
+            for t in scratch_targets(task):
+                before = size(t)
+                stamp = max(task.stat().st_mtime, last_write(t, scratch=True))
+                priority = Priority.TEMPORARY if temporary else Priority.WORKTREE
+                pending.append((priority, stamp, t, task, before))
+                total += before
+        except OSError as error:
+            report(f"skipped {task}: {error}")
+            failed = True
     for t in central_targets(root):
         try:
             before = size(t)
@@ -293,26 +318,34 @@ def central_run(root, total, args, report):
                     workspace.stat()
                 except FileNotFoundError:
                     missing = True
-            pending.append((not missing, last_write(t), t, workspace, before))
+            temporary = workspace and (workspace.is_relative_to("/private/tmp")
+                                       or workspace.is_relative_to("/tmp"))
+            priority = Priority.TEMPORARY if temporary else Priority.CENTRAL
+            if missing:
+                priority = Priority.ORPHAN
+            pending.append((priority, last_write(t), t, workspace, before))
         except OSError as error:
             report(f"skipped {t}: {error}")
             failed = True
-    for present, stamp, t, workspace, before in sorted(pending):
+    for priority, stamp, t, owner, before in sorted(pending):
         pressure = total > args.budget * GIB
-        days = args.days
-        if workspace:
-            if not present or pressure:
-                days = 1
-            elif workspace.is_relative_to("/private/tmp") or workspace.is_relative_to("/tmp"):
-                days = args.scratch_days
-        cutoff = now - days * 86400
+        hours = args.days * 24
+        if priority == Priority.TEMPORARY:
+            hours = args.pressure_hours if pressure else args.scratch_days * 24
+        elif priority == Priority.ORPHAN or (priority == Priority.CENTRAL and owner and pressure):
+            hours = 24
+        cutoff = now - hours * 3600
         count = 0
         try:
             if stamp < cutoff:
-                count = central_sweep(t, workspace, cutoff, args.apply)
+                if t.is_relative_to(root):
+                    count = central_sweep(t, owner, cutoff, args.apply)
+                else:
+                    count = scratch_sweep(owner, t, cutoff, args.apply)
             after = size(t) if count and args.apply else before
             total -= before - after
-            report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups")
+            report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups "
+                   f"({priority.name.lower()}, {hours}h)")
         except BlockingIOError:
             report(f"busy, skipped {t}")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -341,10 +374,8 @@ def run(root, args, report):
             report(f"skipped {t!s}: {error}")
             failed = True
     if args.scratch_days:
-        extra, errors = scratch_run(Path("/private/tmp"), root.parent / ".senate/worktrees", args, report)
-        total += extra
-        failed |= errors
-        total, errors = central_run(root.parent / ".cargo/workstation-build", total, args, report)
+        scratch = tasks(Path("/private/tmp"), root.parent / ".senate/worktrees")
+        total, errors = cache_run(root.parent / ".cargo/workstation-build", total, args, report, scratch)
         failed |= errors
     free = shutil.disk_usage(root).free
     report(f"targets {total/GIB:.2f} GiB, free {free/GIB:.2f} GiB")
@@ -359,7 +390,10 @@ def main():
     for key in ("days", "budget", "reserve", "logs"):
         parser.add_argument("--" + key, required=True, type=int)
     parser.add_argument("--scratch-days", type=int)
+    parser.add_argument("--pressure-hours", type=int, default=24)
     args = parser.parse_args()
+    if args.pressure_hours < 1 or (args.scratch_days and args.pressure_hours > args.scratch_days * 24):
+        parser.error("pressure retention must be positive and within scratch retention")
     if args.scratch_days is not None and args.scratch_days < 1:
         parser.error("scratch retention must be positive")
     if min(args.days, args.budget, args.reserve, args.logs) < 1 or os.getuid() == 0:

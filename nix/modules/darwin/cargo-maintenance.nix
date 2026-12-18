@@ -26,7 +26,7 @@ let
   tool = pkgs.writeShellScriptBin "cargo-maintenance" ''
     exec ${pkgs.python3}/bin/python3 -I ${./cargo_maintenance.py} \
       --days ${toString cfg.days} --scratch-days ${toString cfg.scratchDays} --budget ${toString cfg.budgetGiB} \
-      --reserve ${toString cfg.reserveGiB} --logs ${toString cfg.logDays} "$@"
+      --pressure-hours ${toString cfg.pressureHours} --reserve ${toString cfg.reserveGiB} --logs ${toString cfg.logDays} "$@"
   '';
   setting =
     default:
@@ -38,9 +38,10 @@ in
 {
   options.dotfiles.cargoMaintenance = {
     enable = lib.mkEnableOption "cleanup of old Cargo artifacts in projects and temporary tasks";
-    scheduled = lib.mkEnableOption "daily system-wide Cargo maintenance";
+    scheduled = lib.mkEnableOption "four-hourly system-wide Cargo maintenance";
     days = setting 14;
     scratchDays = setting 3;
+    pressureHours = setting 24;
     sccacheGiB = setting 20;
     budgetGiB = setting 150;
     reserveGiB = setting 200;
@@ -70,10 +71,10 @@ in
         EnvironmentVariables.HOME = home;
         ProcessType = "Background";
         LowPriorityIO = true;
-        StartCalendarInterval = {
-          Hour = 4;
+        StartCalendarInterval = lib.genList (slot: {
+          Hour = slot * 4;
           Minute = 0;
-        };
+        }) 6;
       };
     };
   };

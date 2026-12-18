@@ -26,6 +26,11 @@ for platform in darwin nixos; do
       same (names hosts.changeling) (names hosts.client ++ [ "cargo-maintenance" "cargo" "sccache" ]) &&
       !(hosts.changeling.config.launchd.daemons ? cargo-maintenance) &&
       hosts.changeling.config.dotfiles.cargoMaintenance.sccacheGiB == 50 &&
+      hosts.changeling.config.dotfiles.cargoMaintenance.pressureHours == 24 &&
+      hosts.changeling.config.dotfiles.cargoMaintenance.scratchDays == 3 &&
+      hosts.tzeentch.config.dotfiles.cargoMaintenance.pressureHours == 6 &&
+      hosts.tzeentch.config.dotfiles.cargoMaintenance.scratchDays == 1 &&
+      (map (slot: slot.Hour) hosts.tzeentch.config.launchd.daemons.cargo-maintenance.serviceConfig.StartCalendarInterval) == [ 0 4 8 12 16 20 ] &&
       same (names hosts.tzeentch) (dev ++ [ "cargo-maintenance" "cargo" "sccache" ]) &&
       hosts.tzeentch.config.launchd.daemons.cargo-maintenance.serviceConfig.UserName == "tzeentch" &&
       builtins.elem "0x1306a94/tap" (map (t: t.name) hosts.tzeentch.config.homebrew.taps) &&
