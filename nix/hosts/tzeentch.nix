@@ -1,6 +1,7 @@
 {
   imports = [
     ../modules/darwin/cargo-maintenance.nix
+    ../modules/darwin/store-maintenance.nix
     (import ../profiles/workstation.nix true)
   ];
   dotfiles.cargoMaintenance = {
@@ -8,6 +9,10 @@
     scheduled = true;
     scratchDays = 1;
     pressureHours = 6;
+  };
+  dotfiles.storeMaintenance = {
+    scheduled = true;
+    days = 14;
   };
   nix.nixPath = [ "nixpkgs=flake:nixpkgs" ];
 }

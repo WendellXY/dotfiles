@@ -1,0 +1,37 @@
+name: Nix profiles
+on:
+  pull_request:
+    paths: ['nix/**', '.github/workflows/nix.yml']
+  push:
+    branches: [main]
+    paths: ['nix/**', '.github/workflows/nix.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check ./nix --no-write-lock-file
+
+  darwin:
+    needs: check
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Prepare isolated Cargo tests
+        run: |
+          rustup toolchain install stable 1.99.1 --profile minimal --component clippy
+          python3 -B nix/tests/cargo-maintenance.py stable 1.99.1
+      - name: Build and verify both Darwin systems without activation
+        run: bash nix/tests/darwin.sh

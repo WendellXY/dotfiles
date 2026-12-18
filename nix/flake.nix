@@ -100,19 +100,49 @@
         client = import ./profiles/client.nix isDarwin;
       };
       nixosModules = builtins.mapAttrs (_: linux) (profiles false);
+      # Hardware-independent Linux profiles need a fixture for full evaluation.
+      linuxFixtures = builtins.mapAttrs (
+        _: module:
+        mkSystem.mkNixosConfig {
+          modules = [
+            module
+            { boot.isContainer = true; }
+          ];
+        }
+      ) nixosModules;
+      checkProfiles = import ./tests/profiles.nix;
+      checksFor =
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          evaluate =
+            hosts: getDrv:
+            builtins.deepSeq (checkProfiles hosts) (
+              builtins.deepSeq (builtins.mapAttrs (_: getDrv) hosts) true
+            );
+        in
+        {
+          profiles =
+            assert evaluate linuxFixtures (h: h.config.system.build.toplevel.drvPath);
+            assert evaluate self.darwinConfigurations (h: h.system.drvPath);
+            pkgs.runCommand "dotfiles-profiles" { } "touch $out";
+          retention = pkgs.runCommand "dotfiles-retention" { } ''
+            ${pkgs.python3}/bin/python3 -IB ${./tests/store-maintenance.py} ${./modules/darwin/store_maintenance.py}
+            touch "$out"
+          '';
+          formatting = pkgs.runCommand "dotfiles-formatting" { nativeBuildInputs = [ pkgs.nixfmt ]; } ''
+            find ${./.} -name '*.nix' -exec nixfmt --check {} +
+            touch "$out"
+          '';
+        };
     in
     {
       darwinConfigurations = builtins.mapAttrs (_: darwin "wendell") (profiles true) // {
-        changeling = darwin "wendell" ./hosts/changeling.nix;
         warp = darwin "wendell" ./hosts/warp.nix;
+        changeling = darwin "wendell" ./hosts/changeling.nix;
         tzeentch = darwin "tzeentch" ./hosts/tzeentch.nix;
       };
       inherit nixosModules;
-      nixosConfigurations = builtins.mapAttrs (
-        _: module:
-        mkSystem.mkNixosConfig {
-          modules = [ module ];
-        }
-      ) nixosModules;
+      checks = nixpkgs.lib.genAttrs [ "aarch64-darwin" "x86_64-linux" "aarch64-linux" ] checksFor;
     };
 }

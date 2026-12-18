@@ -27,7 +27,7 @@ make <component>
 | changeling | Darwin client for wendell with Cargo maintenance, sccache and Git CLI fetching |
 | tzeentch | Darwin workstation for tzeentch with Nix-managed gh and rustup |
 
-Generic profiles are exported under darwinConfigurations, nixosConfigurations and nixosModules. Use the host output on Warp to keep its monitoring interpreter.
+Generic profiles are exported under `darwinConfigurations` and `nixosModules`. Linux consumers should import `nixosModules.<profile>` into their host configuration. The former generic `nixosConfigurations` lacked hardware settings and are now private container evaluation fixtures. Use the host output on Warp to keep its monitoring interpreter.
 
 Use `make terminal` for terminal links and `make install` for desktop links. Neither runs Homebrew. Keep the checkout in place. Home Manager owns ~/.zshenv and sources ~/.config/zsh/.zshenv. Back up any unmanaged ~/.zshenv before activation and link the zsh directory under ~/.config before the first login. Run make terminal after activation to avoid creating a competing ~/.zshenv.
 
@@ -67,3 +67,13 @@ system=$(nix build ./nix#darwinConfigurations.tzeentch.system --no-link --print-
 config=$(nix eval --raw './nix#darwinConfigurations.tzeentch.config.home-manager.users.tzeentch.home.file.".cargo/config.toml".source')
 python3 -B nix/tests/cargo-workstation.py "$system/sw/bin" "$config" stable 1.99.1
 ```
+
+## Nix Store maintenance
+
+On Changeling run `nix-maintenance` to preview and `sudo nix-maintenance --apply` to prune and collect. There is no scheduled job on this host. Tzeentch runs the same command as root on Sundays at 03:00 local time and logs to `/var/log/nix-maintenance.log`. The defaults keep 30 days on Changeling and 14 on Tzeentch, plus at least five system generations when available. Set `dotfiles.storeMaintenance.scheduled = false` to disable scheduling.
+
+The preview prints the active generation, the keep and prune lists, and an estimate for already unreachable paths in NAR bytes. Physical disk recovery can differ. Scanning GC roots can remove stale links. Applying removes only the listed system generations and then runs normal global Store garbage collection. Keep unfinished builds rooted. Other profile histories are left intact. The active system, aliases of it and generations newer than a rollback stay protected. A mismatch between the system profile and running system stops maintenance.
+
+## Verification
+
+Run `nix flake check ./nix --no-write-lock-file` for profile boundaries, Darwin system and Linux container evaluation, formatting and synthetic rollback tests. `sh nix/check-profiles.sh` runs evaluation only. On Apple Silicon with Rust stable and 1.99.1 plus Clippy installed, run `python3 -B nix/tests/cargo-maintenance.py stable 1.99.1` and `bash nix/tests/darwin.sh` for isolated integration tests. CI runs these checks on changes to the Nix tree or workflow in pull requests and pushes to main. It never switches a host.

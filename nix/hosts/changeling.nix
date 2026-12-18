@@ -2,6 +2,7 @@
 {
   imports = [
     ../modules/darwin/cargo-maintenance.nix
+    ../modules/darwin/store-maintenance.nix
     (import ../profiles/client.nix true)
   ];
 
