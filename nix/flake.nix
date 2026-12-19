@@ -29,7 +29,16 @@
       overlays = [
         inputs.zig.overlays.default
         (final: prev: {
-          zig = final.zigpkgs.master;
+          zig = final.zigpkgs."0.15.2".overrideAttrs (old: {
+            # Rust's Windows targets request -lsynchronization. The Zig binary
+            # distribution only ships the equivalent API-set definition.
+            installPhase = old.installPhase + ''
+              cd "$out/lib/libc/mingw/lib-common"
+              if [ ! -e synchronization.def ]; then
+                cp api-ms-win-core-synch-l1-2-0.def synchronization.def
+              fi
+            '';
+          });
           opencode =
             (inputs.opencode.packages.${prev.stdenv.hostPlatform.system}.default).overrideAttrs
               (oldAttrs: {
