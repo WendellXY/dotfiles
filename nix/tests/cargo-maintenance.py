@@ -184,6 +184,13 @@ def pressure(home):
     def check(total=0):
         return run(central, total, args, print, m["tasks"](tmp, trees))
 
+    codex = home / "Documents/Codex/2026-10-12/task"
+    gemini = home / ".gemini/antigravity-cli/brain/session/scratch"
+    for agent in (codex, gemini):
+        cache(agent, 96)
+    cache(gemini.parent / "notes", 96)
+    (codex.parent / "linked").symlink_to(gemini, target_is_directory=True)
+    assert set(m["agent_tasks"](home)) == {(codex, True), (gemini, True)}
     oldest = cache(tmp / "sins-s47.random", 12)
     newer = cache(tmp / "arbitrary", 8, ".cargo-build-lock")
     recent = cache(tmp / "recent", 5)

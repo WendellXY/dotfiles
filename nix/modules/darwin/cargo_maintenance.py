@@ -177,6 +177,21 @@ def tasks(tmp, worktrees):
                 yield tree, False
 
 
+def agent_tasks(home):
+    # Keep the task boundary for process checks. Do not traverse agent history.
+    for root, pattern in ((home / "Documents/Codex", "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/*"),
+                          (home / ".gemini/antigravity-cli/brain", "*/scratch")):
+        if owned_dir(root):
+            for task in root.glob(pattern):
+                if owned_dir(task) and owned_dir(task.parent):
+                    yield task, True
+
+
+def temporary_tasks(home):
+    yield from tasks(Path("/private/tmp"), home / ".senate/worktrees")
+    yield from agent_tasks(home)
+
+
 def scratch_profiles(target):
     # Combined target directories and split build directories have different locks.
     found = {}
@@ -374,7 +389,7 @@ def run(root, args, report):
             report(f"skipped {t!s}: {error}")
             failed = True
     if args.scratch_days:
-        scratch = tasks(Path("/private/tmp"), root.parent / ".senate/worktrees")
+        scratch = temporary_tasks(root.parent)
         total, errors = cache_run(root.parent / ".cargo/workstation-build", total, args, report, scratch)
         failed |= errors
     free = shutil.disk_usage(root).free

@@ -1,4 +1,4 @@
-{ lib, ... }:
+{ lib, pkgs, ... }:
 {
   imports = [
     ../modules/darwin/cargo-maintenance.nix
@@ -7,6 +7,12 @@
   ];
 
   nix.nixPath = [ "nixpkgs=flake:nixpkgs" ];
+
+  environment.systemPackages = [
+    (pkgs.writeShellScriptBin "xcode-maintenance" ''
+      exec ${pkgs.python3}/bin/python3 -I ${../modules/darwin/xcode_maintenance.py} "$@"
+    '')
+  ];
 
   dotfiles.cargoMaintenance = {
     enable = true;

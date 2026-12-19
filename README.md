@@ -42,7 +42,7 @@ Both hosts import `nix/modules/darwin/cargo-maintenance.nix`. Changeling install
 - Preview with `cargo-maintenance`. Run `cargo-maintenance --apply` to delete eligible artifacts.
 - Logs live in `~/Library/Logs/CargoMaintenance/YYYY-MM-DD.log`. Each run reports per-target disk usage and eligible groups.
 - The Tzeentch defaults are 14 days for projects and Senate worktrees, 24 hours for scratch tasks, a 150 GiB combined target budget, a 200 GiB free-space reserve and 30 days of logs. The reserve triggers a warning. Over budget, temporary caches become eligible after six idle hours on Tzeentch or 24 on Changeling. Changeling normally keeps them for three days. Override `dotfiles.cargoMaintenance.{days,scratchDays,pressureHours,budgetGiB,reserveGiB,logDays,sccacheGiB}` in the host file. Set `enable = false` and switch to remove the job.
-- Discovery covers Cargo-tagged `target` directories next to a Cargo.toml under `~/Developer`, including hidden worktrees. The command also scans user-owned tasks under `/private/tmp`, including Claude scratchpads, and `~/.senate/worktrees/*/*`. A valid tag, Cargo profile lock and build layout identify temporary caches even without `.rustc_info.json`. Packaged manifests under `package/` stay untouched. The combined budget includes those targets.
+- Discovery covers Cargo-tagged `target` directories next to a Cargo.toml under `~/Developer`, including hidden worktrees. The command also scans user-owned tasks under `/private/tmp`, including Claude scratchpads, dated task folders in `~/Documents/Codex/YYYY-MM-DD/*`, Gemini scratch directories in `~/.gemini/antigravity-cli/brain/*/scratch`, and `~/.senate/worktrees/*/*`. A valid tag, Cargo profile lock and build layout identify temporary caches even without `.rustc_info.json`. Packaged manifests under `package/` stay untouched. The combined budget includes those targets.
 - For these additional locations the task and target must be idle. The daemon checks user processes for open files and command references and holds all profile locks during cleanup. A dormant task without open files or path references can appear inactive. Failed process checks skip cleanup. Other external caches, symlinked targets, installed tools, Cargo registry and Git caches are outside scope.
 - The command locks each profile without waiting and skips busy profiles. It ages fingerprint-associated dependency and build artifacts and recognized incremental directories by file access and modification times. It keeps top-level binaries and skips unknown layouts. Builds can regenerate removed caches.
 - Run `python3 nix/tests/cargo-maintenance.py stable 1.99.1` with both toolchains installed to exercise both layouts in temporary workspaces.
@@ -67,6 +67,14 @@ system=$(nix build ./nix#darwinConfigurations.tzeentch.system --no-link --print-
 config=$(nix eval --raw './nix#darwinConfigurations.tzeentch.config.home-manager.users.tzeentch.home.file.".cargo/config.toml".source')
 python3 -B nix/tests/cargo-workstation.py "$system/sw/bin" "$config" stable 1.99.1
 ```
+
+## Xcode maintenance on Changeling
+
+Run `xcode-maintenance` to preview and `xcode-maintenance --apply` to delete the eligible caches. Use `--only derived` or `--only devices` to narrow either command. Run as the developer without sudo. No timer is installed.
+
+- DerivedData keeps recent projects and targets selected build and index directories after 14 days. SwiftPM source checkouts, test results, logs, archives, shared caches and simulator data are outside scope.
+- DeviceSupport targets finalized iOS 18 and earlier symbol caches after 90 days. It queries Xcode for paired hardware and preserves matching models and builds, including offline devices. Keep any older symbols you still need for crash analysis before applying.
+- The command checks for active development tools, open files and command arguments. It rechecks before each deletion. Avoid starting builds or connecting devices during cleanup. These checks cannot reserve an Xcode workspace against new activity.
 
 ## Nix Store maintenance
 

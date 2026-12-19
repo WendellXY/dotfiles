@@ -126,6 +126,10 @@
             assert evaluate linuxFixtures (h: h.config.system.build.toplevel.drvPath);
             assert evaluate self.darwinConfigurations (h: h.system.drvPath);
             pkgs.runCommand "dotfiles-profiles" { } "touch $out";
+          xcode-maintenance = pkgs.runCommand "xcode-maintenance-test" { } ''
+            ${pkgs.python3}/bin/python3 -IB ${./tests/xcode-maintenance.py} ${./modules/darwin/xcode_maintenance.py}
+            touch "$out"
+          '';
           retention = pkgs.runCommand "dotfiles-retention" { } ''
             ${pkgs.python3}/bin/python3 -IB ${./tests/store-maintenance.py} ${./modules/darwin/store_maintenance.py}
             touch "$out"

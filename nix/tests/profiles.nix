@@ -55,6 +55,7 @@ assert
         "rustup"
       ]
     )
+    && !(hosts.changeling.config.launchd.daemons ? xcode-maintenance)
     && !(hosts.changeling.config.launchd.daemons ? nix-maintenance)
     && hosts.changeling.config.dotfiles.storeMaintenance.days == 30
     && hosts.tzeentch.config.dotfiles.storeMaintenance.days == 14
@@ -64,6 +65,7 @@ assert
     && same (names hosts.changeling) (
       names hosts.client
       ++ [
+        "xcode-maintenance"
         "nix-maintenance"
         "cargo-maintenance"
         "cargo"
