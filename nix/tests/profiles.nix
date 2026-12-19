@@ -18,6 +18,7 @@ assert builtins.all (
     "swiftgen"
     "lazygit"
     "docker"
+    "opencode"
   ]
 ) (builtins.attrValues hosts);
 assert includes base [
@@ -32,7 +33,6 @@ assert excludes base [
   "rustup"
   "swiftlint"
   "ffmpeg"
-  "opencode"
 ];
 assert includes dev (
   base

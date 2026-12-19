@@ -15,7 +15,6 @@
     };
 
     zig.url = "github:mitchellh/zig-overlay";
-    opencode.url = "github:anomalyco/opencode";
   };
 
   outputs =
@@ -28,7 +27,7 @@
 
       overlays = [
         inputs.zig.overlays.default
-        (final: prev: {
+        (final: _: {
           zig = final.zigpkgs."0.15.2".overrideAttrs (old: {
             # Rust's Windows targets request -lsynchronization. The Zig binary
             # distribution only ships the equivalent API-set definition.
@@ -39,35 +38,6 @@
               fi
             '';
           });
-          opencode =
-            (inputs.opencode.packages.${prev.stdenv.hostPlatform.system}.default).overrideAttrs
-              (oldAttrs: {
-                nativeBuildInputs =
-                  (oldAttrs.nativeBuildInputs or [ ])
-                  ++ final.lib.optionals final.stdenv.hostPlatform.isDarwin [
-                    final.darwin.autoSignDarwinBinariesHook
-                  ];
-
-                postPatch =
-                  (oldAttrs.postPatch or "")
-                  + final.lib.optionalString final.stdenv.hostPlatform.isDarwin ''
-                    # Bun's compiled binary is not validly signed until the Darwin
-                    # fixup hook runs. Keep the later versionCheckHook as the runtime
-                    # smoke test after autoSignDarwinBinariesHook has re-signed it.
-                    substituteInPlace packages/opencode/script/build.ts \
-                      --replace-fail \
-                        'if (item.os === process.platform && item.arch === process.arch && !item.abi) {' \
-                        'if (false && item.os === process.platform && item.arch === process.arch && !item.abi) {'
-                  '';
-
-                postInstall =
-                  final.lib.optionalString final.stdenv.hostPlatform.isDarwin ''
-                    # Completion generation executes the wrapped binary before the
-                    # normal fixup phase, so it also needs a valid signature here.
-                    signIfRequired "$out/bin/.opencode-wrapped"
-                  ''
-                  + (oldAttrs.postInstall or "");
-              });
           bat = final.callPackage ./pkgs/bat.nix { };
         })
       ];

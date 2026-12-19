@@ -1,10 +1,4 @@
 { lib, pkgs, ... }:
 {
-  environment.systemPackages =
-    with pkgs;
-    [
-      opencode
-      pngquant
-    ]
-    ++ lib.optional pkgs.stdenv.isDarwin ice-bar;
+  environment.systemPackages = [ pkgs.pngquant ] ++ lib.optional pkgs.stdenv.isDarwin pkgs.ice-bar;
 }
