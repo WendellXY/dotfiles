@@ -1,5 +1,6 @@
 {
   imports = [
+    (import ../modules/darwin/agent-instructions.nix "tzeentch")
     ../modules/darwin/cargo-maintenance.nix
     ../modules/darwin/store-maintenance.nix
     (import ../profiles/workstation.nix true)

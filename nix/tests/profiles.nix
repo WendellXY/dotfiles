@@ -4,6 +4,30 @@ let
   brews = h: map (p: p.name) (h.config.homebrew.brews or [ ]);
   includes = xs: builtins.all (x: builtins.elem x xs);
   excludes = xs: builtins.all (x: !(builtins.elem x xs));
+  agentFiles =
+    h:
+    let
+      c = h.config;
+    in
+    map (name: c.home-manager.users.${c.system.primaryUser}.home.file.${name}.text or null) [
+      ".codex/AGENTS.md"
+      ".claude/CLAUDE.md"
+      ".gemini/GEMINI.md"
+    ];
+  validAgents =
+    h: host: other:
+    let
+      files = agentFiles h;
+      text = builtins.head files;
+      contains = needle: builtins.length (builtins.split needle text) > 1;
+    in
+    builtins.isString text
+    && builtins.all (f: f == text) files
+    && builtins.stringLength text < 8192
+    && contains "First principles"
+    && contains "Development environment"
+    && contains "Host policy: ${host}"
+    && !(contains "Host policy: ${other}");
   base = names hosts.base;
   dev = names hosts.workstation;
   same = a: b: includes a b && includes b a;
@@ -47,7 +71,15 @@ assert !(hosts.base.config.homebrew.enable or false);
 assert
   !(hosts ? warp)
   || (
-    excludes base [ "python3" ]
+    validAgents hosts.changeling "Changeling" "Tzeentch"
+    && validAgents hosts.tzeentch "Tzeentch" "Changeling"
+    && builtins.all (h: builtins.all (f: f == null) (agentFiles h)) [
+      hosts.base
+      hosts.client
+      hosts.workstation
+      hosts.warp
+    ]
+    && excludes base [ "python3" ]
     && same (names hosts.warp) (
       base
       ++ [

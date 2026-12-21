@@ -85,3 +85,20 @@ The preview prints the active generation, the keep and prune lists, and an estim
 ## Verification
 
 Run `nix flake check ./nix --no-write-lock-file` for profile boundaries, Darwin system and Linux container evaluation, formatting and synthetic rollback tests. `sh nix/check-profiles.sh` runs evaluation only. On Apple Silicon with Rust stable and 1.99.1 plus Clippy installed, run `python3 -B nix/tests/cargo-maintenance.py stable 1.99.1` and `bash nix/tests/darwin.sh` for isolated integration tests. CI runs these checks on changes to the Nix tree or workflow in pull requests and pushes to main. It never switches a host.
+
+## Global agent instructions
+
+Changeling and Tzeentch use Home Manager to assemble `nix/agents/AGENTS.md`,
+`nix/agents/development.md` and the matching file under `nix/agents/hosts/`.
+Edit those sources in dotfiles. The three generated links are
+`~/.codex/AGENTS.md`, `~/.claude/CLAUDE.md` and `~/.gemini/GEMINI.md`.
+Keep secrets and private session details out of these files and the Nix store.
+Project instructions, skills, settings and memory files remain separate.
+
+Before the first switch run `python3 nix/agents/prepare.py` as the primary user.
+If it lists known files, review them and run `python3 nix/agents/prepare.py --apply`
+immediately before switching. It moves the original Codex rules and empty Gemini
+file to adjacent `.before-dotfiles` backups only when their contents match the
+reviewed versions. Resolve unexpected files manually before switching. If
+activation fails, restore the backups to missing destinations. Subsequent
+switches need no preparation. Start fresh agent sessions after switching.
