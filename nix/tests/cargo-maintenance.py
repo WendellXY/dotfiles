@@ -236,11 +236,100 @@ def pressure(home):
     print("discovery, pressure, oldest first, task activity and isolation OK")
 
 
+def orphan_policy(home):
+    import json
+    from types import SimpleNamespace
+
+    m = runpy.run_path(str(script))
+    run = m["cache_run"]
+    root = home / "central"
+    (root / "index").mkdir(parents=True)
+    workspace = home / "removed"
+    args = SimpleNamespace(days=14, scratch_days=1, pressure_hours=6, budget=1,
+                           orphan_hours=1, immediate_orphans_over_budget=True, apply=True)
+
+    def fixture(key, minutes):
+        t = root / "aa" / key
+        group = t / "debug/incremental/demo-123456789abc"
+        group.mkdir(parents=True)
+        (group / "s-1.lock").write_bytes(b"x" * 65536)
+        (t / "debug/.cargo-build-lock").touch()
+        (t / "CACHEDIR.TAG").write_bytes(m["TAG"])
+        (t / ".rustc_info.json").touch()
+        record = root / "index" / ("aa" + key + ".json")
+        record.write_text(json.dumps(str(workspace)))
+        stamp = time.time() - minutes * 60
+        for path in [*t.rglob("*"), t]:
+            os.utime(path, (stamp, stamp))
+        return group, record
+
+    def check(total=0):
+        amount, failed = run(root, total, args, lambda line: None)
+        assert not failed
+        return amount
+
+    budget = m["GIB"]
+    group, record = fixture("a" * 14, 40)
+    with patch.dict(run.__globals__, busy=lambda _: False):
+        check()
+        assert group.exists()
+        args.apply = False
+        check(budget)
+        assert group.exists()
+        args.apply = True
+        with (group.parents[1] / ".cargo-build-lock").open() as lock:
+            m["fcntl"].flock(lock, m["fcntl"].LOCK_EX)
+            check(budget)
+            assert group.exists()
+        with patch.dict(run.__globals__, busy=lambda _: True):
+            check(budget)
+            assert group.exists()
+
+        def recreate(_):
+            workspace.mkdir(exist_ok=True)
+            return False
+
+        with patch.dict(run.__globals__, busy=recreate):
+            check(budget)
+            assert group.exists()
+        check(budget)
+        assert group.exists()
+        workspace.rmdir()
+
+        def remap(_):
+            record.write_text(json.dumps(str(home / "other")))
+            return False
+
+        with patch.dict(run.__globals__, busy=remap):
+            check(budget)
+            assert group.exists()
+        record.unlink()
+        check(budget)
+        assert group.exists()
+        record.write_text(json.dumps(str(workspace)))
+        second, _ = fixture("b" * 14, 20)
+        baseline = check()
+        assert check(budget - baseline + 1) <= budget
+        assert not group.exists() and second.exists()
+        old_group, _ = fixture("c" * 14, 70)
+        args.orphan_hours, args.immediate_orphans_over_budget = 24, False
+        check(budget)
+        assert old_group.exists() and second.exists()
+        args.orphan_hours, args.immediate_orphans_over_budget = 1, True
+        check()
+        assert not old_group.exists() and second.exists()
+        check(budget)
+        assert not second.exists()
+    print("orphan windows, pressure recovery, locks, mapping and recreation OK")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         scratch(Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         pressure(Path(temp).resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        orphan_policy(Path(temp).resolve())
     for version in sys.argv[1:] or ["stable"]:
         with tempfile.TemporaryDirectory() as temp:
             exercise(version, Path(temp))

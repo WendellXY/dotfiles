@@ -10,6 +10,8 @@
     scheduled = true;
     scratchDays = 1;
     pressureHours = 6;
+    orphanHours = 1;
+    immediateOrphansOverBudget = true;
   };
   dotfiles.storeMaintenance = {
     scheduled = true;

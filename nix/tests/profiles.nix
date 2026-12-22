@@ -108,6 +108,10 @@ assert
     && hosts.changeling.config.dotfiles.cargoMaintenance.sccacheGiB == 50
     && hosts.changeling.config.dotfiles.cargoMaintenance.pressureHours == 24
     && hosts.changeling.config.dotfiles.cargoMaintenance.scratchDays == 3
+    && hosts.changeling.config.dotfiles.cargoMaintenance.orphanHours == 24
+    && !hosts.changeling.config.dotfiles.cargoMaintenance.immediateOrphansOverBudget
+    && hosts.tzeentch.config.dotfiles.cargoMaintenance.orphanHours == 1
+    && hosts.tzeentch.config.dotfiles.cargoMaintenance.immediateOrphansOverBudget
     && hosts.tzeentch.config.dotfiles.cargoMaintenance.pressureHours == 6
     && hosts.tzeentch.config.dotfiles.cargoMaintenance.scratchDays == 1
     &&

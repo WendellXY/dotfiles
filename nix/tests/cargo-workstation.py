@@ -44,7 +44,8 @@ def exercise(home, version):
         return sum(result["stats"]["cache_hits"]["counts"].values())
 
     def clean(apply, pressure=True):
-        args = SimpleNamespace(budget=1, pressure_hours=24, days=14, scratch_days=3, apply=apply)
+        args = SimpleNamespace(budget=1, pressure_hours=24, days=14, scratch_days=3,
+                               orphan_hours=24, immediate_orphans_over_budget=False, apply=apply)
         total = 2**31 if pressure else 0
         assert not maintenance["cache_run"](root, total, args, print)[1]
 

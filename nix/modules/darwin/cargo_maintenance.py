@@ -289,13 +289,30 @@ def last_write(target, scratch=False):
     return latest
 
 
-def central_sweep(target, workspace, cutoff, apply):
+def missing_workspace(workspace):
+    # Only ENOENT is evidence of removal. Protect dangling links and offline volumes.
+    if workspace is None or workspace.is_relative_to("/Volumes") or ".." in workspace.parts:
+        return False
+    try:
+        workspace.lstat()
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def central_sweep(target, workspace, cutoff, apply, *, orphan=False):
     with contextlib.ExitStack() as stack:
         found = list(profiles(target, ".cargo-build-lock"))
         for profile in found:
             lock_profile(stack, profile, ".cargo-build-lock")
         if last_write(target) >= cutoff or busy(target) or (workspace and busy(workspace)):
             return 0
+        if orphan:
+            # The workspace or its mapping can reappear during inventory.
+            if (not owned_dir(target) or workspace_for(target.parents[1], target) != workspace
+                    or set(profiles(target, ".cargo-build-lock")) != set(found)
+                    or not missing_workspace(workspace)):
+                return 0
         return sum(remove_groups(p, cutoff, apply) for p in found)
 
 
@@ -327,12 +344,7 @@ def cache_run(root, total, args, report, scratch_tasks=()):
             before = size(t)
             total += before
             workspace = workspace_for(root, t)
-            missing = False
-            if workspace:
-                try:
-                    workspace.stat()
-                except FileNotFoundError:
-                    missing = True
+            missing = missing_workspace(workspace)
             temporary = workspace and (workspace.is_relative_to("/private/tmp")
                                        or workspace.is_relative_to("/tmp"))
             priority = Priority.TEMPORARY if temporary else Priority.CENTRAL
@@ -347,14 +359,16 @@ def cache_run(root, total, args, report, scratch_tasks=()):
         hours = args.days * 24
         if priority == Priority.TEMPORARY:
             hours = args.pressure_hours if pressure else args.scratch_days * 24
-        elif priority == Priority.ORPHAN or (priority == Priority.CENTRAL and owner and pressure):
+        elif priority == Priority.ORPHAN:
+            hours = 0 if pressure and args.immediate_orphans_over_budget else args.orphan_hours
+        elif priority == Priority.CENTRAL and owner and pressure:
             hours = 24
         cutoff = now - hours * 3600
         count = 0
         try:
             if stamp < cutoff:
                 if t.is_relative_to(root):
-                    count = central_sweep(t, owner, cutoff, args.apply)
+                    count = central_sweep(t, owner, cutoff, args.apply, orphan=priority == Priority.ORPHAN)
                 else:
                     count = scratch_sweep(owner, t, cutoff, args.apply)
             after = size(t) if count and args.apply else before
@@ -406,12 +420,14 @@ def main():
         parser.add_argument("--" + key, required=True, type=int)
     parser.add_argument("--scratch-days", type=int)
     parser.add_argument("--pressure-hours", type=int, default=24)
+    parser.add_argument("--orphan-hours", type=int, default=24)
+    parser.add_argument("--immediate-orphans-over-budget", action="store_true")
     args = parser.parse_args()
     if args.pressure_hours < 1 or (args.scratch_days and args.pressure_hours > args.scratch_days * 24):
         parser.error("pressure retention must be positive and within scratch retention")
     if args.scratch_days is not None and args.scratch_days < 1:
         parser.error("scratch retention must be positive")
-    if min(args.days, args.budget, args.reserve, args.logs) < 1 or os.getuid() == 0:
+    if min(args.orphan_hours, args.days, args.budget, args.reserve, args.logs) < 1 or os.getuid() == 0:
         parser.error("run as the workstation user with positive thresholds")
     home = Path.home()
     root = home / "Developer"

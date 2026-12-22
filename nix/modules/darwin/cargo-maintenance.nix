@@ -26,6 +26,7 @@ let
   tool = pkgs.writeShellScriptBin "cargo-maintenance" ''
     exec ${pkgs.python3}/bin/python3 -I ${./cargo_maintenance.py} \
       --days ${toString cfg.days} --scratch-days ${toString cfg.scratchDays} --budget ${toString cfg.budgetGiB} \
+      --orphan-hours ${toString cfg.orphanHours} ${lib.optionalString cfg.immediateOrphansOverBudget "--immediate-orphans-over-budget"} \
       --pressure-hours ${toString cfg.pressureHours} --reserve ${toString cfg.reserveGiB} --logs ${toString cfg.logDays} "$@"
   '';
   setting =
@@ -42,6 +43,8 @@ in
     days = setting 14;
     scratchDays = setting 3;
     pressureHours = setting 24;
+    orphanHours = setting 24;
+    immediateOrphansOverBudget = lib.mkEnableOption "skip orphan idle time above the Cargo budget";
     sccacheGiB = setting 20;
     budgetGiB = setting 150;
     reserveGiB = setting 200;
