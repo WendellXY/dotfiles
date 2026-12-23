@@ -9,7 +9,7 @@ zed/*
 
 zsh/.zsh_history
 zsh/.zsh_sessions
-zsh/.zcompdump
+zsh/.zcompdump*
 zsh/.zcompcache
 
 tmux/plugins/

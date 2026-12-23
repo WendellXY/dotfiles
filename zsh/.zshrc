@@ -40,7 +40,16 @@ if (( $+commands[brew] )); then
   _brew_share="$(brew --prefix)/share"
   fpath=("$_brew_share/zsh-abbr" "$_brew_share/zsh-completions" "$_brew_share/zsh/site-functions" $fpath)
 fi
-autoload -U compinit; compinit        # Initialize Zsh completion system
+autoload -Uz compinit
+_zcompdir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+[[ -d "$_zcompdir" ]] || mkdir -p "$_zcompdir"
+_zcompdump="$_zcompdir/zcompdump"
+if [[ -s "$_zcompdump" ]] && () { (( $# )) } "$_zcompdump"(N.mh-24); then
+  compinit -C -d "$_zcompdump"
+else
+  compinit -d "$_zcompdump"
+fi
+unset _zcompdir _zcompdump
 if (( $+commands[senate] )); then
   source <(senate setup completions zsh)
 fi
