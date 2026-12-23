@@ -12,6 +12,7 @@
     pressureHours = 6;
     orphanHours = 1;
     immediateOrphansOverBudget = true;
+    sccacheGiB = 50;
   };
   dotfiles.storeMaintenance = {
     scheduled = true;

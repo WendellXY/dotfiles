@@ -54,14 +54,18 @@ def exercise(home, version):
             old = time.time() - 2 * 86400
             os.utime(item, (old, old))
 
-    # Change only the dependency debug setting relative to the baseline.
+    # Verify workspace crates use line-tables-only and dependencies strip debuginfo.
     base = build(CARGO_TARGET_DIR=str(home / "base"), RUSTC_WRAPPER="")
     shutil.copyfile(config, home / ".cargo/config.toml")
     debug = build(CARGO_TARGET_DIR=str(home / "debug"), RUSTC_WRAPPER="")
-    for log, expected in [(base, True), (debug, False)]:
-        for crate in ("dep", "demo"):
-            line = next(l for l in log.splitlines() if f"--crate-name {crate} " in l)
-            assert ("debuginfo=2" in line or "debuginfo=full" in line) == (expected or crate == "demo"), line
+    for crate in ("dep", "demo"):
+        base_line = next(l for l in base.splitlines() if f"--crate-name {crate} " in l)
+        assert "debuginfo=2" in base_line or "debuginfo=full" in base_line, base_line
+        debug_line = next(l for l in debug.splitlines() if f"--crate-name {crate} " in l)
+        if crate == "demo":
+            assert "debuginfo=line-tables-only" in debug_line, debug_line
+        else:
+            assert "debuginfo=" not in debug_line, debug_line
     assert not root.exists()
     local = project / ".cargo/config.toml"
     local.parent.mkdir()

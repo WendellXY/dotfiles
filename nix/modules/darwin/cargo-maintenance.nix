@@ -60,8 +60,14 @@ in
       [build]
       rustc-wrapper = "${sccache}/bin/sccache"
 
+      [profile.dev]
+      debug = "line-tables-only"
+
       [profile.dev.package."*"]
       debug = 0
+
+      [profile.test]
+      debug = "line-tables-only"
 
       [profile.test.package."*"]
       debug = 0

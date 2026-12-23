@@ -21,5 +21,8 @@
     libarchive
     libyaml
     rustup
+    cargo-nextest
+    cargo-deny
+    cargo-machete
   ];
 }

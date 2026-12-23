@@ -128,9 +128,66 @@ def sweep(profile, cutoff, apply):
         return remove_groups(profile, cutoff, apply)
 
 
-def remove_groups(profile, cutoff, apply):
+def unit_signature(unit):
+    out = unit / "out"
+    if not directory(out):
+        return None
+    names = []
+    for item in out.iterdir():
+        name = item.name.replace("-" + unit.name, "")
+        names.append(name)
+    return tuple(sorted(names)) if names else None
+
+
+def superseded_groups(profile, keep=2):
+    # Under budget pressure, compact superseded Cargo 1.100 unit hashes and
+    # incremental sessions inside active workspaces while keeping the newest
+    # variants warm.
+    build = profile / "build"
+    if directory(build):
+        for crate in build.iterdir():
+            if not directory(crate) or HASH.fullmatch(crate.name):
+                continue
+            buckets = {}
+            for unit in crate.iterdir():
+                if not (re.fullmatch("[a-f0-9]{16}", unit.name) and directory(unit)
+                        and directory(unit / "fingerprint") and directory(unit / "out")):
+                    continue
+                sig = unit_signature(unit)
+                if sig is None:
+                    continue
+                try:
+                    mtime = max(info.st_mtime for _, info in entries(unit))
+                except OSError:
+                    continue
+                buckets.setdefault(sig, []).append((mtime, unit))
+            for items in buckets.values():
+                items.sort(key=lambda pair: pair[0], reverse=True)
+                for _, unit in items[keep:]:
+                    yield [unit]
+
+    inc = profile / "incremental"
+    if directory(inc):
+        buckets = {}
+        for d in inc.iterdir():
+            m = re.fullmatch(r"([\w-]+)-[a-z0-9]{10,16}", d.name)
+            if not (m and directory(d)
+                    and any(f.name.startswith("s-") and f.suffix == ".lock" for f in d.iterdir())):
+                continue
+            try:
+                mtime = max(info.st_mtime for _, info in entries(d))
+            except OSError:
+                continue
+            buckets.setdefault(m[1], []).append((mtime, d))
+        for items in buckets.values():
+            items.sort(key=lambda pair: pair[0], reverse=True)
+            for _, d in items[keep:]:
+                yield [d]
+
+
+def remove_groups(profile, cutoff, apply, candidates=None):
     count = 0
-    for group in list(groups(profile)):
+    for group in list(groups(profile) if candidates is None else candidates):
         if stale(group, cutoff):
             count += 1
             if apply:
@@ -316,6 +373,16 @@ def central_sweep(target, workspace, cutoff, apply, *, orphan=False):
         return sum(remove_groups(p, cutoff, apply) for p in found)
 
 
+def central_compact(target, workspace, cutoff, apply, keep=2):
+    with contextlib.ExitStack() as stack:
+        found = list(profiles(target, ".cargo-build-lock"))
+        for profile in found:
+            lock_profile(stack, profile, ".cargo-build-lock")
+        if busy(target) or (workspace and busy(workspace)):
+            return 0
+        return sum(remove_groups(p, cutoff, apply, superseded_groups(p, keep=keep)) for p in found)
+
+
 class Priority(IntEnum):
     ORPHAN = 0
     TEMPORARY = 1
@@ -366,15 +433,20 @@ def cache_run(root, total, args, report, scratch_tasks=()):
         cutoff = now - hours * 3600
         count = 0
         try:
+            compacted = False
             if stamp < cutoff:
                 if t.is_relative_to(root):
                     count = central_sweep(t, owner, cutoff, args.apply, orphan=priority == Priority.ORPHAN)
                 else:
                     count = scratch_sweep(owner, t, cutoff, args.apply)
+            elif priority == Priority.CENTRAL and owner and pressure:
+                compacted = True
+                count = central_compact(t, owner, now - 60, args.apply)
             after = size(t) if count and args.apply else before
             total -= before - after
+            label = f"{priority.name.lower()}, compact" if compacted else f"{priority.name.lower()}, {hours}h"
             report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups "
-                   f"({priority.name.lower()}, {hours}h)")
+                   f"({label})")
         except BlockingIOError:
             report(f"busy, skipped {t}")
         except (OSError, ValueError, subprocess.SubprocessError) as error:

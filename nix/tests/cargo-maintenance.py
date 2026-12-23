@@ -323,6 +323,82 @@ def orphan_policy(home):
     print("orphan windows, pressure recovery, locks, mapping and recreation OK")
 
 
+def compact_policy(home):
+    import json
+    from types import SimpleNamespace
+
+    m = runpy.run_path(str(script))
+    run = m["cache_run"]
+    root = home / "central"
+    (root / "index").mkdir(parents=True)
+    workspace = home / "active"
+    workspace.mkdir()
+    key = "a" * 14
+    t = root / "aa" / key
+    debug = t / "debug"
+    debug.mkdir(parents=True)
+    (debug / ".cargo-build-lock").touch()
+    (t / "CACHEDIR.TAG").write_bytes(m["TAG"])
+    (t / ".rustc_info.json").touch()
+    record = root / "index" / ("aa" + key + ".json")
+    record.write_text(json.dumps(str(workspace)))
+
+    def make_unit(crate, h, stem, minutes_ago):
+        unit = debug / "build" / crate / h
+        (unit / "fingerprint").mkdir(parents=True)
+        (unit / "out").mkdir(parents=True)
+        (unit / "out" / f"{stem}-{h}").write_bytes(b"x" * 65536)
+        (unit / "out" / f"{stem}-{h}.d").touch()
+        stamp = time.time() - minutes_ago * 60
+        for p in [*unit.rglob("*"), unit]:
+            os.utime(p, (stamp, stamp))
+        return unit
+
+    def make_inc(crate, suffix, minutes_ago):
+        d = debug / "incremental" / f"{crate}-{suffix}"
+        d.mkdir(parents=True)
+        (d / "s-1.lock").write_bytes(b"x" * 65536)
+        stamp = time.time() - minutes_ago * 60
+        for p in [*d.rglob("*"), d]:
+            os.utime(p, (stamp, stamp))
+        return d
+
+    # 4 versions of the same test binary + 1 distinct binary + 3 incremental dirs
+    u_old1 = make_unit("demo", "0000000000000001", "personal", 120)
+    u_old2 = make_unit("demo", "0000000000000002", "personal", 90)
+    u_keep1 = make_unit("demo", "0000000000000003", "personal", 30)
+    u_keep2 = make_unit("demo", "0000000000000004", "personal", 5)
+    u_other = make_unit("demo", "0000000000000005", "other", 180)
+    inc_old = make_inc("demo", "000000000001", 120)
+    inc_keep1 = make_inc("demo", "000000000002", 30)
+    inc_keep2 = make_inc("demo", "000000000003", 5)
+
+    args = SimpleNamespace(days=14, scratch_days=1, pressure_hours=6, budget=1,
+                           orphan_hours=1, immediate_orphans_over_budget=True, apply=True)
+    budget = m["GIB"]
+
+    with patch.dict(run.__globals__, busy=lambda _: False):
+        # Below budget: nothing compacted.
+        assert not run(root, 0, args, lambda _: None)[1]
+        assert u_old1.exists() and u_old2.exists() and inc_old.exists()
+        # Over budget but preview only: nothing deleted.
+        args.apply = False
+        assert not run(root, budget, args, lambda _: None)[1]
+        assert u_old1.exists() and u_old2.exists() and inc_old.exists()
+        # Over budget and locked: skipped safely.
+        args.apply = True
+        with (debug / ".cargo-build-lock").open() as lock:
+            m["fcntl"].flock(lock, m["fcntl"].LOCK_EX)
+            assert not run(root, budget, args, lambda _: None)[1]
+            assert u_old1.exists() and inc_old.exists()
+        # Over budget and idle: keeps newest 2 per signature + distinct binary + newest 2 incremental.
+        assert not run(root, budget, args, lambda _: None)[1]
+        assert not u_old1.exists() and not u_old2.exists() and not inc_old.exists()
+        assert u_keep1.exists() and u_keep2.exists() and u_other.exists()
+        assert inc_keep1.exists() and inc_keep2.exists()
+    print("active central per-unit compaction OK")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
         scratch(Path(temp).resolve())
@@ -330,6 +406,8 @@ if __name__ == "__main__":
         pressure(Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         orphan_policy(Path(temp).resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        compact_policy(Path(temp).resolve())
     for version in sys.argv[1:] or ["stable"]:
         with tempfile.TemporaryDirectory() as temp:
             exercise(version, Path(temp))
