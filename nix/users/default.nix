@@ -29,4 +29,15 @@
     enableZshIntegration = true;
   };
 
+  programs.go = {
+    enable = true;
+    # Go is installed via environment.systemPackages in modules/common/development.nix.
+    package = null;
+    env.GOMODCACHE =
+      if pkgs.stdenv.hostPlatform.isDarwin then
+        "${config.home.homeDirectory}/Library/Caches/go-mod"
+      else
+        "${config.xdg.cacheHome}/go-mod";
+  };
+
 }
