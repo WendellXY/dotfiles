@@ -4,7 +4,6 @@
 # Define the root directory for Zsh configuration files
 export ZDOTDIR="$HOME/.config/zsh"
 export ZSHAREDIR="$HOME/.local/share/zsh"
-export ZCOMP_CACHE="$ZDOTDIR/.zcompcache"
 
 # -------------------------------
 # History Configuration
@@ -25,4 +24,3 @@ export VISUAL="nvim"               # Default editor for visually interactive too
 # Key and Search Settings
 # -------------------------------
 export KEYTIMEOUT=1                # Reduce delay for mode switching
-export HISTORY_SUBSTRING_SEARCH_PREFIXED=1  # Enable prefixed substring search

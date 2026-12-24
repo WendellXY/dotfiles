@@ -10,23 +10,27 @@ unsetopt AUTO_REMOVE_SLASH          # Keep trailing slashes on paths
 unsetopt HIST_EXPIRE_DUPS_FIRST     # Don't prioritize duplicates for removal
 unsetopt EXTENDED_HISTORY           # Disable timestamps in history
 bindkey -v                          # Use vi keybindings
+bindkey -M viins '^?' backward-delete-char
+bindkey -M viins '^H' backward-delete-char
+bindkey -M viins '^W' backward-kill-word
+bindkey -M viins '^U' backward-kill-line
 source "$ZDOTDIR/alias.zsh"         # Load custom aliases
 source "$ZDOTDIR/cursor_mode.zsh"   # Load cursor mode settings
 # -------------------------------
 # PATH Configuration
 # -------------------------------
-export PATH="$HOME/.local/bin:$PATH"
-export PATH="$HOME/.cargo/bin:$PATH"
+if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
+  # Homebrew (added before user/rustup bins so they take precedence)
+  export PATH="/opt/homebrew/bin:$PATH"
+  # Ghostty CLI
+  [[ -n "${GHOSTTY_BIN_DIR:-}" ]] && export PATH="$GHOSTTY_BIN_DIR:$PATH"
+fi
+
 export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
 export BUN_INSTALL="$HOME/.bun"
 export PATH="$BUN_INSTALL/bin:$PATH"
-
-if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
-  # Homebrew
-  export PATH="/opt/homebrew/bin:$PATH"
-  # Ghostty CLI
-  export PATH="$GHOSTTY_BIN_DIR:$PATH"
-fi
+export PATH="$HOME/.cargo/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
 
 # Ruby gem
 export PATH="$HOME/.gem/ruby/3.3.0/bin:$PATH"
@@ -56,7 +60,6 @@ fi
 zmodload zsh/complist                 # Enhanced completion features
 autoload -Uz edit-command-line        # Command line editor widget
 zle -N edit-command-line
-[[ -n "$SSH_CONNECTION" ]] && unset zle_bracketed_paste
 
 # -------------------------------
 # Zsh Functions
@@ -66,13 +69,8 @@ for file in "$ZDOTDIR"/functions/*.zsh; do
   source "$file"
 done
 
-# Source external plugins
-source "$ZSHAREDIR/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
-source "$ZDOTDIR/themes/catppuccin_ansi-z-sy-h.zsh"  # Load syntax highlighting
-
+# Source external plugins (zsh-syntax-highlighting is sourced last below)
 source "$ZSHAREDIR/zsh-autosuggestions/zsh-autosuggestions.zsh"
-
-source "$ZSHAREDIR/zsh-history-substring-search/zsh-history-substring-search.zsh"
 
 if [[ -n ${_brew_share:-} && -r $_brew_share/zsh-abbr/zsh-abbr.zsh ]]; then
   source "$_brew_share/zsh-abbr/zsh-abbr.zsh"
@@ -144,17 +142,8 @@ fi
 # -------------------------------
 # npm: Node Package Manager
 # -------------------------------
-if type npm &>/dev/null; then
-
-	# Check if npm prefix is not set to ~/.npm-global
-	if [ "$(npm config get prefix)" != "$HOME/.npm-global" ]; then
-		npm set prefix "$HOME/.npm-global"
-	fi
-
-	# Update PATH
-	export PATH="$HOME/.npm-global/bin:$PATH"
-
-fi
+export npm_config_prefix="$HOME/.npm-global"
+export PATH="$HOME/.npm-global/bin:$PATH"
 
 # -------------------------------
 # Initial Commands
@@ -168,3 +157,7 @@ source "$ZDOTDIR/initial.zsh"
 
 # bun completions
 [ -s "$BUN_INSTALL/_bun" ] && source "$BUN_INSTALL/_bun"
+
+# Load syntax highlighting last so it wraps all ZLE widgets cleanly
+source "$ZSHAREDIR/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
+source "$ZDOTDIR/themes/catppuccin_ansi-z-sy-h.zsh"
