@@ -18,5 +18,12 @@
     scheduled = true;
     days = 14;
   };
+  power = {
+    restartAfterPowerFailure = true;
+    sleep = {
+      computer = "never";
+      harddisk = "never";
+    };
+  };
   nix.nixPath = [ "nixpkgs=flake:nixpkgs" ];
 }

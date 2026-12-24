@@ -29,6 +29,11 @@
     enableZshIntegration = true;
   };
 
+  programs.direnv = {
+    enable = true;
+    nix-direnv.enable = true;
+  };
+
   programs.go = {
     enable = true;
     # Go is installed via environment.systemPackages in modules/common/development.nix.

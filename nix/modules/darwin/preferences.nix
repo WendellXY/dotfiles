@@ -9,7 +9,12 @@
       ApplePressAndHoldEnabled = false;
       InitialKeyRepeat = 10;
       KeyRepeat = 2;
+      NSAutomaticQuoteSubstitutionEnabled = false;
+      NSAutomaticDashSubstitutionEnabled = false;
+      NSAutomaticSpellingCorrectionEnabled = false;
     };
+
+    loginwindow.GuestEnabled = false;
 
     dock = {
       orientation = "right";
@@ -73,6 +78,7 @@
       "com.apple.dt.Xcode" = {
         IDESkipMacroFingerprintValidation = true;
         IDEPackageSupportUseBuiltinSCM = true;
+        ShowBuildOperationDuration = true;
       };
     };
   };
