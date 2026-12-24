@@ -17,6 +17,12 @@ GIB = 1024**3
 TAG = b"Signature: 8a477f597d28d172789f06886806bc55"
 LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 HASH = re.compile(r"^[\w-]+-([a-f0-9]{16})(?:\..*)?$")
+SF_DATALESS = getattr(stat, "SF_DATALESS", 0x40000000)
+_BUSY_SNAPSHOT = None
+
+
+def _is_dataless(info):
+    return bool(getattr(info, "st_flags", 0) & SF_DATALESS)
 
 
 def directory(p):
@@ -88,26 +94,44 @@ def groups(p):
                 yield [d]
 
 
-def entries(p):
-    info = p.lstat()
-    yield p, info
-    if stat.S_ISDIR(info.st_mode):
-        for child in p.iterdir():
-            yield from entries(child)
+def _stale_path(path, name, info, cutoff, uid):
+    if name in {".git", "Cargo.toml", "CACHEDIR.TAG"} or info.st_uid != uid or info.st_mtime >= cutoff:
+        return False
+    mode = info.st_mode
+    if stat.S_ISREG(mode):
+        return info.st_atime < cutoff
+    if not stat.S_ISDIR(mode):
+        return False
+    with os.scandir(path) as it:
+        for entry in it:
+            child_info = entry.stat(follow_symlinks=False)
+            if not _stale_path(entry.path, entry.name, child_info, cutoff, uid):
+                return False
+    return True
 
 
 def stale(group, cutoff):
+    uid = os.getuid()
     for item in group:
-        for path, info in entries(item):
-            if (path.name in {".git", "Cargo.toml", "CACHEDIR.TAG"}
-                    or info.st_uid != os.getuid() or info.st_mtime >= cutoff):
-                return False
-            if stat.S_ISREG(info.st_mode):
-                if info.st_atime >= cutoff:
-                    return False
-            elif not stat.S_ISDIR(info.st_mode):
-                return False
+        if not _stale_path(item, item.name, item.lstat(), cutoff, uid):
+            return False
     return True
+
+
+def _max_mtime(path):
+    info = os.lstat(path)
+    latest = info.st_mtime
+    if stat.S_ISDIR(info.st_mode):
+        stack = [os.fspath(path)]
+        while stack:
+            with os.scandir(stack.pop()) as it:
+                for entry in it:
+                    st = entry.stat(follow_symlinks=False)
+                    if st.st_mtime > latest:
+                        latest = st.st_mtime
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(entry.path)
+    return latest
 
 
 def lock_profile(stack, profile, required=".cargo-lock"):
@@ -157,7 +181,7 @@ def superseded_groups(profile, keep=2):
                 if sig is None:
                     continue
                 try:
-                    mtime = max(info.st_mtime for _, info in entries(unit))
+                    mtime = _max_mtime(unit)
                 except OSError:
                     continue
                 buckets.setdefault(sig, []).append((mtime, unit))
@@ -175,7 +199,7 @@ def superseded_groups(profile, keep=2):
                     and any(f.name.startswith("s-") and f.suffix == ".lock" for f in d.iterdir())):
                 continue
             try:
-                mtime = max(info.st_mtime for _, info in entries(d))
+                mtime = _max_mtime(d)
             except OSError:
                 continue
             buckets.setdefault(m[1], []).append((mtime, d))
@@ -185,34 +209,69 @@ def superseded_groups(profile, keep=2):
                 yield [d]
 
 
+def _delete_groups(stale_groups):
+    for group in stale_groups:
+        for item in group:
+            if item.is_dir():
+                shutil.rmtree(item)
+            else:
+                item.unlink()
+
+
 def remove_groups(profile, cutoff, apply, candidates=None):
-    count = 0
-    for group in list(groups(profile) if candidates is None else candidates):
-        if stale(group, cutoff):
-            count += 1
-            if apply:
-                for item in group:
-                    if item.is_dir():
-                        shutil.rmtree(item)
-                    else:
-                        item.unlink()
-    return count
+    stale_groups = [group for group in (groups(profile) if candidates is None else candidates)
+                    if stale(group, cutoff)]
+    if apply and stale_groups:
+        _delete_groups(stale_groups)
+    return len(stale_groups)
+
+
+def _scan_target(target, scratch=False):
+    uid = os.getuid()
+    root_path = os.fspath(target)
+    root_info = os.lstat(root_path)
+    seen = {(root_info.st_dev, root_info.st_ino)}
+    total = root_info.st_blocks * 512
+    latest = 0
+    if root_info.st_uid != uid or target.name == ".git" or target.name == "Cargo.toml":
+        latest = float("inf")
+    else:
+        latest = root_info.st_mtime
+    if stat.S_ISDIR(root_info.st_mode):
+        stack = [(root_path, False, True)]
+        while stack:
+            current, in_package, is_root = stack.pop()
+            with os.scandir(current) as it:
+                for entry in it:
+                    info = entry.stat(follow_symlinks=False)
+                    key = (info.st_dev, info.st_ino)
+                    if key not in seen:
+                        seen.add(key)
+                        total += info.st_blocks * 512
+                    if latest != float("inf"):
+                        name = entry.name
+                        if info.st_uid != uid or name == ".git":
+                            latest = float("inf")
+                        elif name == "Cargo.toml" and not (scratch and in_package):
+                            latest = float("inf")
+                        elif info.st_mtime > latest:
+                            latest = info.st_mtime
+                    if stat.S_ISDIR(info.st_mode):
+                        child_in_package = in_package or (scratch and is_root and entry.name == "package")
+                        stack.append((entry.path, child_in_package, False))
+    return total, latest
 
 
 def size(t):
-    seen = set()
-    total = 0
-    for _, info in entries(t):
-        key = info.st_dev, info.st_ino
-        if key not in seen:
-            seen.add(key)
-            total += info.st_blocks * 512
+    total, _ = _scan_target(t)
     return total
 
 
 def owned_dir(path):
     try:
-        return directory(path) and path.resolve() == path and path.stat().st_uid == os.getuid()
+        st = path.lstat()
+        return (stat.S_ISDIR(st.st_mode) and not _is_dataless(st)
+                and path.resolve() == path and st.st_uid == os.getuid())
     except OSError:
         # A concurrent temporary task may already have removed its directory.
         return False
@@ -235,13 +294,13 @@ def tasks(tmp, worktrees):
 
 
 def agent_tasks(home):
-    # Keep the task boundary for process checks. Do not traverse agent history.
-    for root, pattern in ((home / "Documents/Codex", "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/*"),
-                          (home / ".gemini/antigravity-cli/brain", "*/scratch")):
-        if owned_dir(root):
-            for task in root.glob(pattern):
-                if owned_dir(task) and owned_dir(task.parent):
-                    yield task, True
+    # Keep the task boundary for process checks. Do not traverse agent history
+    # or iCloud/TCC-protected ~/Documents folders from launchd.
+    root = home / ".gemini/antigravity-cli/brain"
+    if owned_dir(root):
+        for task in root.glob("*/scratch"):
+            if owned_dir(task) and owned_dir(task.parent):
+                yield task, True
 
 
 def temporary_tasks(home):
@@ -273,34 +332,74 @@ def scratch_cache(t):
 
 
 def scratch_targets(task):
+    uid = os.getuid()
     for base, dirs, files in os.walk(task):
         t = Path(base)
         if "CACHEDIR.TAG" in files and scratch_cache(t):
             dirs.clear()
             yield t
             continue
-        dirs[:] = [d for d in dirs if d not in {".git", ".cargo", ".rustup", "node_modules", "registry"}
-                   and not (t / d).is_symlink() and (t / d).stat().st_uid == os.getuid()]
+        kept = []
+        for d in dirs:
+            if d in {".git", ".cargo", ".rustup", "node_modules", "registry"}:
+                continue
+            try:
+                st = os.lstat(os.path.join(base, d))
+            except OSError:
+                continue
+            if stat.S_ISDIR(st.st_mode) and not _is_dataless(st) and st.st_uid == uid:
+                kept.append(d)
+        dirs[:] = kept
+
+
+def _capture_busy():
+    uid = os.getuid()
+    paths = subprocess.check_output(['/usr/sbin/lsof', '-nPl', '-a', '-u', str(uid), '-p', f'^{os.getpid()}', '-Fn'])
+    args = subprocess.check_output(['/bin/ps', '-ww', '-U', str(uid), '-o', 'command='])
+    return paths, args
+
+
+@contextlib.contextmanager
+def _busy_snapshot():
+    global _BUSY_SNAPSHOT
+    if _BUSY_SNAPSHOT is not None:
+        yield
+        return
+    _BUSY_SNAPSHOT = ()
+    try:
+        yield
+    finally:
+        _BUSY_SNAPSHOT = None
 
 
 def busy(task):
-    uid = os.getuid()
-    paths = subprocess.check_output(['/usr/sbin/lsof', '-nP', '-a', '-u', str(uid), '-p', f'^{os.getpid()}', '-Fn'])
-    args = subprocess.check_output(['/bin/ps', '-ww', '-U', str(uid), '-o', 'command='])
-    return os.fsencode(str(task).removeprefix('/private')) in paths + args
+    global _BUSY_SNAPSHOT
+    if _BUSY_SNAPSHOT is None:
+        snapshot = _capture_busy()
+    else:
+        if not _BUSY_SNAPSHOT:
+            _BUSY_SNAPSHOT = _capture_busy()
+        snapshot = _BUSY_SNAPSHOT
+    needle = os.fsencode(str(task).removeprefix('/private'))
+    return needle in snapshot[0] or needle in snapshot[1]
 
 
 def scratch_sweep(task, target, cutoff, apply):
-    if not owned_dir(task) or not scratch_cache(target) or busy(task):
+    if not owned_dir(task) or not scratch_cache(target):
         return 0
     with contextlib.ExitStack() as stack:
         found = scratch_profiles(target)
         for profile, marker in found.items():
             lock_profile(stack, profile, marker)
+        stale_groups = [group for profile in found for group in groups(profile) if stale(group, cutoff)]
+        if not stale_groups:
+            return 0
         if (last_write(target, scratch=True) >= cutoff or task.stat().st_mtime >= cutoff
                 or not scratch_cache(target) or scratch_profiles(target) != found or busy(task)):
             return 0
-        return sum(remove_groups(profile, cutoff, apply) for profile in found)
+        if apply:
+            _delete_groups(stale_groups)
+        return len(stale_groups)
 
 
 def workspace_for(root, target):
@@ -335,14 +434,7 @@ def central_targets(root):
 
 
 def last_write(target, scratch=False):
-    latest = 0
-    for path, info in entries(target):
-        if info.st_uid != os.getuid() or path.name == ".git":
-            return float("inf")
-        # Cargo package exports contain manifests. Never sweep package/ itself.
-        if path.name == "Cargo.toml" and not (scratch and path.is_relative_to(target / "package")):
-            return float("inf")
-        latest = max(latest, info.st_mtime)
+    _, latest = _scan_target(target, scratch=scratch)
     return latest
 
 
@@ -362,15 +454,21 @@ def central_sweep(target, workspace, cutoff, apply, *, orphan=False):
         found = list(profiles(target, ".cargo-build-lock"))
         for profile in found:
             lock_profile(stack, profile, ".cargo-build-lock")
-        if last_write(target) >= cutoff or busy(target) or (workspace and busy(workspace)):
+        stale_groups = [group for p in found for group in groups(p) if stale(group, cutoff)]
+        if not stale_groups:
             return 0
+        with _busy_snapshot():
+            if last_write(target) >= cutoff or busy(target) or (workspace and busy(workspace)):
+                return 0
         if orphan:
             # The workspace or its mapping can reappear during inventory.
             if (not owned_dir(target) or workspace_for(target.parents[1], target) != workspace
                     or set(profiles(target, ".cargo-build-lock")) != set(found)
                     or not missing_workspace(workspace)):
                 return 0
-        return sum(remove_groups(p, cutoff, apply) for p in found)
+        if apply:
+            _delete_groups(stale_groups)
+        return len(stale_groups)
 
 
 def central_compact(target, workspace, cutoff, apply, keep=2):
@@ -378,9 +476,20 @@ def central_compact(target, workspace, cutoff, apply, keep=2):
         found = list(profiles(target, ".cargo-build-lock"))
         for profile in found:
             lock_profile(stack, profile, ".cargo-build-lock")
-        if busy(target) or (workspace and busy(workspace)):
+        stale_groups = [
+            group
+            for p in found
+            for group in superseded_groups(p, keep=keep)
+            if stale(group, cutoff)
+        ]
+        if not stale_groups:
             return 0
-        return sum(remove_groups(p, cutoff, apply, superseded_groups(p, keep=keep)) for p in found)
+        with _busy_snapshot():
+            if busy(target) or (workspace and busy(workspace)):
+                return 0
+        if apply:
+            _delete_groups(stale_groups)
+        return len(stale_groups)
 
 
 class Priority(IntEnum):
@@ -398,8 +507,8 @@ def cache_run(root, total, args, report, scratch_tasks=()):
     for task, temporary in scratch_tasks:
         try:
             for t in scratch_targets(task):
-                before = size(t)
-                stamp = max(task.stat().st_mtime, last_write(t, scratch=True))
+                before, latest = _scan_target(t, scratch=True)
+                stamp = max(task.stat().st_mtime, latest)
                 priority = Priority.TEMPORARY if temporary else Priority.WORKTREE
                 pending.append((priority, stamp, t, task, before))
                 total += before
@@ -408,7 +517,7 @@ def cache_run(root, total, args, report, scratch_tasks=()):
             failed = True
     for t in central_targets(root):
         try:
-            before = size(t)
+            before, latest = _scan_target(t)
             total += before
             workspace = workspace_for(root, t)
             missing = missing_workspace(workspace)
@@ -417,7 +526,7 @@ def cache_run(root, total, args, report, scratch_tasks=()):
             priority = Priority.TEMPORARY if temporary else Priority.CENTRAL
             if missing:
                 priority = Priority.ORPHAN
-            pending.append((priority, last_write(t), t, workspace, before))
+            pending.append((priority, latest, t, workspace, before))
         except OSError as error:
             report(f"skipped {t}: {error}")
             failed = True

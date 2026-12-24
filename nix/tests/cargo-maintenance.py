@@ -189,8 +189,8 @@ def pressure(home):
     for agent in (codex, gemini):
         cache(agent, 96)
     cache(gemini.parent / "notes", 96)
-    (codex.parent / "linked").symlink_to(gemini, target_is_directory=True)
-    assert set(m["agent_tasks"](home)) == {(codex, True), (gemini, True)}
+    (gemini.parents[1] / "linked").symlink_to(codex, target_is_directory=True)
+    assert set(m["agent_tasks"](home)) == {(gemini, True)}
     oldest = cache(tmp / "sins-s47.random", 12)
     newer = cache(tmp / "arbitrary", 8, ".cargo-build-lock")
     recent = cache(tmp / "recent", 5)
