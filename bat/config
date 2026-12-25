@@ -1,3 +1,2 @@
---theme-dark="Catppuccin-Mocha"
---theme-light="Catppuccin-Latte"
+--theme="ansi"
 --tabs=2
