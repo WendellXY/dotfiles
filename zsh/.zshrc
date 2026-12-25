@@ -51,7 +51,8 @@ _zcompdump="$_zcompdir/zcompdump"
 if [[ -s "$_zcompdump" ]] && () { (( $# )) } "$_zcompdump"(N.mh-24); then
   compinit -C -d "$_zcompdump"
 else
-  compinit -d "$_zcompdump"
+  # Unless something changed, this leaves the date of the file as it is.
+  compinit -d "$_zcompdump" && touch "$_zcompdump"
 fi
 unset _zcompdir _zcompdump
 if (( $+commands[senate] )); then

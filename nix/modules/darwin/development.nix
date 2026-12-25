@@ -8,6 +8,14 @@
       exec ${python3}/bin/python3 -I ${./xcode_maintenance.py} "$@"
     '')
   ];
+  # ~/.config/zsh/.zshrc sets up completion and starship draws the prompt.
+  # Doing both in /etc/zshrc first costs every shell about 60 ms.
+  programs.zsh = {
+    enableGlobalCompInit = false;
+    enableBashCompletion = false;
+    promptInit = "";
+  };
+
   homebrew = {
     enable = true;
     taps = [ "0x1306a94/tap" ];
