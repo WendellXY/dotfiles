@@ -14,6 +14,14 @@ bindkey -M viins '^?' backward-delete-char
 bindkey -M viins '^H' backward-delete-char
 bindkey -M viins '^W' backward-kill-word
 bindkey -M viins '^U' backward-kill-line
+bindkey -M viins '^A' beginning-of-line
+bindkey -M viins '^E' end-of-line
+bindkey -M vicmd '^A' beginning-of-line
+bindkey -M vicmd '^E' end-of-line
+bindkey -M viins '^[[1;3D' backward-word
+bindkey -M viins '^[[1;3C' forward-word
+bindkey -M vicmd '^[[1;3D' backward-word
+bindkey -M vicmd '^[[1;3C' forward-word
 source "$ZDOTDIR/alias.zsh"         # Load custom aliases
 source "$ZDOTDIR/cursor_mode.zsh"   # Load cursor mode settings
 # -------------------------------
