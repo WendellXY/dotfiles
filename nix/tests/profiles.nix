@@ -135,6 +135,10 @@ assert
       ]
     )
     && hosts.tzeentch.config.launchd.daemons.cargo-maintenance.serviceConfig.UserName == "tzeentch"
+    && !(hosts.changeling.config.launchd.daemons ? llama-server)
+    && hosts.tzeentch.config.launchd.daemons.llama-server.serviceConfig.UserName == "tzeentch"
+    && hosts.tzeentch.config.dotfiles.llamaServer.host == "10.144.144.6"
+    && hosts.tzeentch.config.dotfiles.llamaServer.port == 11435
     && builtins.elem "0x1306a94/tap" (map (t: t.name) hosts.tzeentch.config.homebrew.taps)
     && hosts.tzeentch.config.system.primaryUser == "tzeentch"
     && hosts.tzeentch.config.homebrew.casks == [ ]

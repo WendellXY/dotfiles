@@ -2,9 +2,18 @@
   imports = [
     (import ../modules/darwin/agent-instructions.nix "tzeentch")
     ../modules/darwin/cargo-maintenance.nix
+    ../modules/darwin/llama-server.nix
     ../modules/darwin/store-maintenance.nix
     (import ../profiles/workstation.nix true)
   ];
+  dotfiles.llamaServer = {
+    enable = true;
+    host = "10.144.144.6";
+    port = 11435;
+    hfRepo = "unsloth/Qwen3.5-9B-GGUF:Q4_K_M";
+    ctxSize = 8192;
+    parallel = 4;
+  };
   dotfiles.cargoMaintenance = {
     enable = true;
     scheduled = true;
