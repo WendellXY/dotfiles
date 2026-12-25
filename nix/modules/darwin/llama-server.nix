@@ -22,7 +22,8 @@ let
       --parallel ${toString cfg.parallel} \
       --jinja \
       -fa on \
-      --no-webui \
+      --no-ui \
+      --no-mmproj \
       ${lib.optionalString (
         cfg.apiKeyFile != null
       ) "--api-key-file ${lib.escapeShellArg cfg.apiKeyFile}"}

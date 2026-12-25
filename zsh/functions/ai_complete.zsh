@@ -16,15 +16,20 @@ _zsh_ai_complete() {
   fi
 
   local endpoint="${ZSH_AI_ENDPOINT:-http://10.144.144.6:11435}"
-  local os_name cwd entries recent_cmds user_prompt payload response cmd
+  local os_name os_desc cwd entries recent_cmds user_prompt payload response cmd
   os_name="$(uname -s)"
+  if [[ "$os_name" == "Darwin" ]]; then
+    os_desc="macOS (BSD find/sed/stat, not GNU)"
+  else
+    os_desc="$os_name"
+  fi
   cwd="$PWD"
   entries="$(ls -1A 2>/dev/null | head -n 15 | paste -sd ', ' -)"
   if (( $+commands[atuin] )); then
     recent_cmds="$(atuin search --cwd "$cwd" --limit 5 --cmd-only 2>/dev/null || true)"
   fi
 
-  local sys_prompt="You are a concise shell command generator. Output ONLY a single executable zsh command for ${os_name}. No markdown code fences, no backticks, no commentary or explanation."
+  local sys_prompt="You are a concise shell command generator. Output ONLY a single executable zsh command for ${os_desc}. No markdown code fences, no backticks, no commentary or explanation."
   user_prompt="cwd: ${cwd}"
   [[ -n "$entries" ]] && user_prompt+=$'\n'"files: ${entries}"
   [[ -n "$recent_cmds" ]] && user_prompt+=$'\n'"recent commands in cwd:"$'\n'"${recent_cmds}"
