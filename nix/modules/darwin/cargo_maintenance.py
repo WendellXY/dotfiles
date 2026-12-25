@@ -17,6 +17,8 @@ GIB = 1024**3
 TAG = b"Signature: 8a477f597d28d172789f06886806bc55"
 LOCKS = (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock")
 HASH = re.compile(r"^[\w-]+-([a-f0-9]{16})(?:\..*)?$")
+HEX_DIGITS = frozenset("0123456789abcdef")
+SCCACHE_ENTRY = re.compile(r"^[0-9a-f]{32,}$")
 SF_DATALESS = getattr(stat, "SF_DATALESS", 0x40000000)
 _BUSY_SNAPSHOT = None
 
@@ -158,6 +160,8 @@ def unit_signature(unit):
         return None
     names = []
     for item in out.iterdir():
+        if ".rcgu." in item.name:
+            continue
         name = item.name.replace("-" + unit.name, "")
         names.append(name)
     return tuple(sorted(names)) if names else None
@@ -331,13 +335,45 @@ def scratch_cache(t):
                for name in ("build", "incremental", ".fingerprint", "deps"))
 
 
-def scratch_targets(task):
+def sccache_cache(d):
+    if not owned_dir(d) or (d / "Cargo.toml").exists() or (d / ".git").exists():
+        return False
+    hex_shards = []
+    for child in d.iterdir():
+        if not owned_dir(child):
+            return False
+        if child.name in HEX_DIGITS:
+            hex_shards.append(child)
+        elif child.name != "preprocessor":
+            return False
+    if not hex_shards:
+        return False
+    has_entry = False
+    for shard in hex_shards:
+        for sub in shard.iterdir():
+            if not owned_dir(sub) or sub.name not in HEX_DIGITS:
+                return False
+            if not has_entry:
+                for entry in sub.iterdir():
+                    if entry.is_file() and not entry.is_symlink() and SCCACHE_ENTRY.fullmatch(entry.name):
+                        has_entry = True
+                        break
+    return has_entry
+
+
+def _walk_scratch(task, include_sccache=False):
     uid = os.getuid()
     for base, dirs, files in os.walk(task):
         t = Path(base)
         if "CACHEDIR.TAG" in files and scratch_cache(t):
             dirs.clear()
-            yield t
+            yield t, "cargo"
+            continue
+        if (include_sccache and t != task and not files and dirs
+                and set(dirs).issubset(HEX_DIGITS | {"preprocessor"})
+                and any(d in HEX_DIGITS for d in dirs) and sccache_cache(t)):
+            dirs.clear()
+            yield t, "sccache"
             continue
         kept = []
         for d in dirs:
@@ -350,6 +386,11 @@ def scratch_targets(task):
             if stat.S_ISDIR(st.st_mode) and not _is_dataless(st) and st.st_uid == uid:
                 kept.append(d)
         dirs[:] = kept
+
+
+def scratch_targets(task):
+    for t, _ in _walk_scratch(task, include_sccache=False):
+        yield t
 
 
 def _capture_busy():
@@ -400,6 +441,23 @@ def scratch_sweep(task, target, cutoff, apply):
         if apply:
             _delete_groups(stale_groups)
         return len(stale_groups)
+
+
+def sccache_sweep(task, cache_dir, cutoff, apply):
+    if not owned_dir(task) or not sccache_cache(cache_dir):
+        return 0
+    shards = [[child] for child in cache_dir.iterdir()
+              if owned_dir(child) and (child.name in HEX_DIGITS or child.name == "preprocessor")]
+    stale_groups = [group for group in shards if stale(group, cutoff)]
+    if not stale_groups:
+        return 0
+    with _busy_snapshot():
+        if (last_write(cache_dir, scratch=True) >= cutoff or task.stat().st_mtime >= cutoff
+                or not sccache_cache(cache_dir) or busy(task) or busy(cache_dir)):
+            return 0
+    if apply:
+        _delete_groups(stale_groups)
+    return len(stale_groups)
 
 
 def workspace_for(root, target):
@@ -485,7 +543,7 @@ def central_compact(target, workspace, cutoff, apply, keep=2):
         if not stale_groups:
             return 0
         with _busy_snapshot():
-            if busy(target) or (workspace and busy(workspace)):
+            if busy(target):
                 return 0
         if apply:
             _delete_groups(stale_groups)
@@ -506,11 +564,11 @@ def cache_run(root, total, args, report, scratch_tasks=()):
     failed = False
     for task, temporary in scratch_tasks:
         try:
-            for t in scratch_targets(task):
+            for t, kind in _walk_scratch(task, include_sccache=temporary):
                 before, latest = _scan_target(t, scratch=True)
                 stamp = max(task.stat().st_mtime, latest)
                 priority = Priority.TEMPORARY if temporary else Priority.WORKTREE
-                pending.append((priority, stamp, t, task, before))
+                pending.append((priority, stamp, t, task, before, kind))
                 total += before
         except OSError as error:
             report(f"skipped {task}: {error}")
@@ -526,11 +584,11 @@ def cache_run(root, total, args, report, scratch_tasks=()):
             priority = Priority.TEMPORARY if temporary else Priority.CENTRAL
             if missing:
                 priority = Priority.ORPHAN
-            pending.append((priority, latest, t, workspace, before))
+            pending.append((priority, latest, t, workspace, before, "central"))
         except OSError as error:
             report(f"skipped {t}: {error}")
             failed = True
-    for priority, stamp, t, owner, before in sorted(pending):
+    for priority, stamp, t, owner, before, kind in sorted(pending):
         pressure = total > args.budget * GIB
         hours = args.days * 24
         if priority == Priority.TEMPORARY:
@@ -544,8 +602,10 @@ def cache_run(root, total, args, report, scratch_tasks=()):
         try:
             compacted = False
             if stamp < cutoff:
-                if t.is_relative_to(root):
+                if kind == "central":
                     count = central_sweep(t, owner, cutoff, args.apply, orphan=priority == Priority.ORPHAN)
+                elif kind == "sccache":
+                    count = sccache_sweep(owner, t, cutoff, args.apply)
                 else:
                     count = scratch_sweep(owner, t, cutoff, args.apply)
             elif priority == Priority.CENTRAL and owner and pressure:

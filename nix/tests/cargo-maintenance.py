@@ -350,6 +350,7 @@ def compact_policy(home):
         (unit / "out").mkdir(parents=True)
         (unit / "out" / f"{stem}-{h}").write_bytes(b"x" * 65536)
         (unit / "out" / f"{stem}-{h}.d").touch()
+        (unit / "out" / f"{stem}-{h}.cgu{h[-4:]}.0a1b2c.rcgu.o").write_bytes(b"o" * 4096)
         stamp = time.time() - minutes_ago * 60
         for p in [*unit.rglob("*"), unit]:
             os.utime(p, (stamp, stamp))
@@ -392,12 +393,68 @@ def compact_policy(home):
             m["fcntl"].flock(lock, m["fcntl"].LOCK_EX)
             assert not run(root, budget, args, lambda _: None)[1]
             assert u_old1.exists() and inc_old.exists()
-        # Over budget and idle: keeps newest 2 per signature + distinct binary + newest 2 incremental.
-        assert not run(root, budget, args, lambda _: None)[1]
+        # Over budget and target busy: skipped safely.
+        with patch.dict(run.__globals__, busy=lambda path: path == t):
+            assert not run(root, budget, args, lambda _: None)[1]
+            assert u_old1.exists() and inc_old.exists()
+        # Over budget with workspace busy (e.g. idle shell/editor) but target idle and unlocked:
+        # still compacts superseded units/incremental dirs while keeping newest 2 warm.
+        with patch.dict(run.__globals__, busy=lambda path: path == workspace):
+            assert not run(root, budget, args, lambda _: None)[1]
         assert not u_old1.exists() and not u_old2.exists() and not inc_old.exists()
         assert u_keep1.exists() and u_keep2.exists() and u_other.exists()
         assert inc_keep1.exists() and inc_keep2.exists()
     print("active central per-unit compaction OK")
+
+
+def sccache_policy(home):
+    from types import SimpleNamespace
+
+    m = runpy.run_path(str(script))
+    run = m["cache_run"]
+    tmp = home / "tmp"
+    trees = home / "trees"
+    args = SimpleNamespace(days=14, scratch_days=1, pressure_hours=6, budget=1,
+                           orphan_hours=1, immediate_orphans_over_budget=True, apply=True)
+
+    def make_sccache(parent, hours, *, extra_file=None):
+        cache = parent / "sccache"
+        shard = cache / "0" / "a"
+        shard.mkdir(parents=True)
+        entry = shard / ("a" * 32)
+        entry.write_bytes(b"z" * 65536)
+        pre = cache / "preprocessor" / "1" / "b"
+        pre.mkdir(parents=True)
+        (pre / ("b" * 32)).write_bytes(b"p" * 4096)
+        if extra_file:
+            (cache / extra_file).write_text("not sccache")
+        stamp = time.time() - hours * 3600
+        for p in [*parent.rglob("*"), parent]:
+            os.utime(p, (stamp, stamp))
+        return cache, entry
+
+    stale_task = tmp / f"claude-{os.getuid()}/s/999/scratchpad"
+    stale_cache, stale_entry = make_sccache(stale_task, 12)
+    recent_task = tmp / f"claude-{os.getuid()}/s/998/scratchpad"
+    _, recent_entry = make_sccache(recent_task, 2)
+    invalid_task = tmp / "invalid-sccache"
+    _, invalid_entry = make_sccache(invalid_task, 48, extra_file="README.txt")
+    tree_task = trees / "proj/wt"
+    _, tree_entry = make_sccache(tree_task, 48)
+
+    with patch.dict(run.__globals__, busy=lambda _: False):
+        # Under budget (12h < 24h): nothing cleaned yet.
+        assert not run(home / "central", 0, args, lambda _: None, m["tasks"](tmp, trees))[1]
+        assert stale_entry.exists() and recent_entry.exists()
+        # Over budget (12h > 6h) but busy: skipped.
+        with patch.dict(run.__globals__, busy=lambda _: True):
+            assert not run(home / "central", m["GIB"], args, lambda _: None, m["tasks"](tmp, trees))[1]
+            assert stale_entry.exists()
+        # Over budget and idle: cleans stale temporary sccache shards only.
+        assert not run(home / "central", m["GIB"], args, lambda _: None, m["tasks"](tmp, trees))[1]
+        assert not stale_entry.exists() and stale_cache.exists()
+        assert recent_entry.exists() and invalid_entry.exists() and tree_entry.exists()
+    print("temporary scratchpad sccache cleanup OK")
 
 
 if __name__ == "__main__":
@@ -415,6 +472,8 @@ if __name__ == "__main__":
         orphan_policy(Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         compact_policy(Path(temp).resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        sccache_policy(Path(temp).resolve())
     if not cli.unit:
         for version in cli.versions or ["stable"]:
             with tempfile.TemporaryDirectory() as temp:
