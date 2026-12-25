@@ -42,7 +42,7 @@ export PATH="$HOME/.gem/ruby/3.3.0/bin:$PATH"
 fpath=("$ZDOTDIR/completions" "$ZSHAREDIR/zsh-completions" $fpath)
 if (( $+commands[brew] )); then
   _brew_share="$(brew --prefix)/share"
-  fpath=("$_brew_share/zsh-abbr" "$_brew_share/zsh-completions" "$_brew_share/zsh/site-functions" $fpath)
+  fpath=("$_brew_share/zsh-completions" "$_brew_share/zsh/site-functions" $fpath)
 fi
 autoload -Uz compinit
 _zcompdir="${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
@@ -73,13 +73,6 @@ done
 # Source external plugins (zsh-syntax-highlighting is sourced last below)
 source "$ZSHAREDIR/zsh-autosuggestions/zsh-autosuggestions.zsh"
 
-if [[ -n ${_brew_share:-} && -r $_brew_share/zsh-abbr/zsh-abbr.zsh ]]; then
-  source "$_brew_share/zsh-abbr/zsh-abbr.zsh"
-  if [[ -r $_brew_share/zsh-autosuggestions-abbreviations-strategy/zsh-autosuggestions-abbreviations-strategy.zsh ]]; then
-    source "$_brew_share/zsh-autosuggestions-abbreviations-strategy/zsh-autosuggestions-abbreviations-strategy.zsh"
-    ZSH_AUTOSUGGEST_STRATEGY=( abbreviations $ZSH_AUTOSUGGEST_STRATEGY )
-  fi
-fi
 unset _brew_share
 
 # -------------------------------

@@ -5,8 +5,6 @@
     brews = [
       "mas"
       "zsh-completions"
-      "zsh-abbr"
-      "zsh-autosuggestions-abbreviations-strategy"
       "lima"
       "sourcery"
       "xcode-build-server"
@@ -29,7 +27,6 @@
 
     taps = [
       "nikitabobko/tap"
-      "olets/tap"
       "playcover/playcover"
     ];
 
