@@ -38,7 +38,6 @@
               fi
             '';
           });
-          bat = final.callPackage ./pkgs/bat.nix { };
         })
       ];
 
@@ -50,7 +49,7 @@
         username: profile:
         mkSystem.mkDarwinConfig {
           modules = [
-            (import ./modules/common/nix.nix { inherit overlays username; })
+            (import ./modules/common/nix.nix { inherit inputs overlays username; })
             (import ./modules/darwin/home-manager.nix { inherit inputs username; })
             {
               system.primaryUser = username;
@@ -66,7 +65,7 @@
         in
         {
           imports = [
-            (import ./modules/common/nix.nix { inherit overlays username; })
+            (import ./modules/common/nix.nix { inherit inputs overlays username; })
             (import ./modules/nixos/home-manager.nix { inherit inputs username; })
             (import ./modules/nixos/user.nix { inherit username; })
             ./modules/nixos/system.nix
@@ -107,6 +106,10 @@
             pkgs.runCommand "dotfiles-profiles" { } "touch $out";
           xcode-maintenance = pkgs.runCommand "xcode-maintenance-test" { } ''
             ${pkgs.python3}/bin/python3 -IB ${./tests/xcode-maintenance.py} ${./modules/darwin/xcode_maintenance.py}
+            touch "$out"
+          '';
+          cargo-maintenance = pkgs.runCommand "cargo-maintenance-test" { } ''
+            ${pkgs.python3}/bin/python3 -IB ${./tests/cargo-maintenance.py} --unit --script ${./modules/darwin/cargo_maintenance.py}
             touch "$out"
           '';
           retention = pkgs.runCommand "dotfiles-retention" { } ''

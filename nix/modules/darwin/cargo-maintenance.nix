@@ -60,6 +60,9 @@ in
       [build]
       rustc-wrapper = "${sccache}/bin/sccache"
 
+      [net]
+      git-fetch-with-cli = true
+
       [profile.dev]
       debug = "line-tables-only"
 

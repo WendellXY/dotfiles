@@ -4,6 +4,9 @@
   environment.systemPackages = with pkgs; [
     swiftlint
     xcodegen
+    (writeShellScriptBin "xcode-maintenance" ''
+      exec ${python3}/bin/python3 -I ${./xcode_maintenance.py} "$@"
+    '')
   ];
   homebrew = {
     enable = true;

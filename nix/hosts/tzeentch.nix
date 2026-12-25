@@ -25,5 +25,4 @@
       harddisk = "never";
     };
   };
-  nix.nixPath = [ "nixpkgs=flake:nixpkgs" ];
 }

@@ -1,4 +1,5 @@
 """Integration test. All writes and cleanup happen under a temporary home."""
+import argparse
 import os
 import runpy
 from pathlib import Path
@@ -400,6 +401,12 @@ def compact_policy(home):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--unit", action="store_true", help="Run only sandbox-safe unit tests")
+    parser.add_argument("--script", type=Path, default=script, help="Path to cargo_maintenance.py")
+    parser.add_argument("versions", nargs="*", help="Rustup toolchains for integration tests")
+    cli = parser.parse_args()
+    script = cli.script.resolve()
     with tempfile.TemporaryDirectory() as temp:
         scratch(Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
@@ -408,6 +415,7 @@ if __name__ == "__main__":
         orphan_policy(Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         compact_policy(Path(temp).resolve())
-    for version in sys.argv[1:] or ["stable"]:
-        with tempfile.TemporaryDirectory() as temp:
-            exercise(version, Path(temp))
+    if not cli.unit:
+        for version in cli.versions or ["stable"]:
+            with tempfile.TemporaryDirectory() as temp:
+                exercise(version, Path(temp))

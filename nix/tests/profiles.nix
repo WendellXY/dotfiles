@@ -94,10 +94,10 @@ assert
     &&
       hosts.tzeentch.config.launchd.daemons.nix-maintenance.serviceConfig.StartCalendarInterval.Weekday
       == 0
+    && includes dev [ "xcode-maintenance" ]
     && same (names hosts.changeling) (
       names hosts.client
       ++ [
-        "xcode-maintenance"
         "nix-maintenance"
         "cargo-maintenance"
         "cargo"
