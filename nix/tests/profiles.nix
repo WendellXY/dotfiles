@@ -142,6 +142,8 @@ assert
     && builtins.elem "0x1306a94/tap" (map (t: t.name) hosts.tzeentch.config.homebrew.taps)
     && hosts.tzeentch.config.system.primaryUser == "tzeentch"
     && hosts.tzeentch.config.homebrew.casks == [ ]
+    && hosts.tzeentch.config.power.sleep.display == "never"
+    && hosts.changeling.config.power.sleep.display == null
     && hosts.warp.config.system.defaults.dock.autohide == null
   );
 assert builtins.all (
