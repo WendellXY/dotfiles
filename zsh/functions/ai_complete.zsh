@@ -1,7 +1,7 @@
 # Local mesh AI command completion widget (Alt-E or Ctrl-X Ctrl-A).
 # Sends the current buffer + lightweight local context (OS, cwd, directory
 # entries, recent Atuin history for this cwd) to the private EasyTier
-# llama-server on tzeentch and replaces the buffer in place for review.
+# inferrax server on tzeentch and replaces the buffer in place for review.
 
 _zsh_ai_complete() {
   emulate -L zsh
@@ -56,8 +56,8 @@ _zsh_ai_complete() {
     -H "Content-Type: application/json"
   )
   local api_key="${ZSH_AI_API_KEY:-}"
-  if [[ -z "$api_key" && -r "${HOME}/.config/llama-server/api-key" ]]; then
-    api_key="$(<"${HOME}/.config/llama-server/api-key")"
+  if [[ -z "$api_key" && -r "${HOME}/.config/inferrax/api-key" ]]; then
+    api_key="$(<"${HOME}/.config/inferrax/api-key")"
   fi
   if [[ -n "$api_key" ]]; then
     curl_args+=(-H "Authorization: Bearer ${api_key}")
