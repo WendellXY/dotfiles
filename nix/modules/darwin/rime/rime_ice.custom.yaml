@@ -9,6 +9,9 @@ patch:
   translator/max_homophones: 9
   translator/max_homographs: 7
 
+  # Use local private English/project dictionary (inherits melt_eng)
+  melt_eng/dictionary: private_en
+
   # Auto-insert spaces between Chinese and English/numbers (盘古之白)
   engine/filters/@before last: lua_filter@*cn_en_spacer
 

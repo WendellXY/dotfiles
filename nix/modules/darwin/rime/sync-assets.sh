@@ -49,6 +49,7 @@ trap - EXIT INT TERM
 if [ -x "${SQUIRREL_BIN}" ]; then
   echo "Reloading Squirrel..."
   rm -f "${RIME_DIR}/build/default.yaml" \
+        "${RIME_DIR}/build/melt_eng.schema.yaml" \
         "${RIME_DIR}/build/squirrel.yaml" \
         "${RIME_DIR}/build/rime_ice.schema.yaml"
   "${SQUIRREL_BIN}" --reload

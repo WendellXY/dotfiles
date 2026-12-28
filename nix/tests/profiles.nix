@@ -146,6 +146,7 @@ assert
     && !(builtins.elem "squirrel-app" (map (p: p.name) hosts.client.config.homebrew.casks))
     && builtins.all (f: hosts.changeling.config.home-manager.users.wendell.home.file ? ${f}) [
       "Library/Rime/default.custom.yaml"
+      "Library/Rime/melt_eng.custom.yaml"
       "Library/Rime/rime_ice.custom.yaml"
       "Library/Rime/squirrel.custom.yaml"
     ]
