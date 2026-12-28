@@ -1,0 +1,20 @@
+patch:
+  grammar:
+    language: wanxiang-lts-zh-hans
+    collocation_max_length: 8
+    collocation_min_length: 3
+    collocation_penalty: -8
+    rear_penalty: -18
+  translator/contextual_suggestions: true
+  translator/max_homophones: 9
+  translator/max_homographs: 7
+
+  # Auto-insert spaces between Chinese and English/numbers (盘古之白)
+  engine/filters/@before last: lua_filter@*cn_en_spacer
+
+  # Fuzzy pinyin (前后鼻音)
+  speller/algebra/+:
+    - derive/eng$/en/
+    - derive/en$/eng/
+    - derive/ing$/in/
+    - derive/in$/ing/

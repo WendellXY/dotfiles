@@ -3,7 +3,7 @@ BASE_DIR   :=$(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 ${HOME}/.config:
 	mkdir -p ${HOME}/.config
 
-.PHONY: install terminal brew nix nvim nushell nushell-linux fish zsh fastfetch starship atuin alacritty wezterm kitty warp ghostty zed bat yazi sketchybar aerospace yabai tmux
+.PHONY: install terminal brew nix rime nvim nushell nushell-linux fish zsh fastfetch starship atuin alacritty wezterm kitty warp ghostty zed bat yazi sketchybar aerospace yabai tmux
 
 terminal: nvim zsh fastfetch starship atuin tmux bat yazi
 
@@ -20,6 +20,10 @@ ${HOME}/.config/nix: ${HOME}/.config
 # MARK: HomeBrew
 brew:
 	@brew bundle
+
+# MARK: Rime
+rime:
+	@sh ${BASE_DIR}/nix/modules/darwin/rime/sync-assets.sh
 
 # MARK: neovim
 nvim: | ${HOME}/.config/nvim

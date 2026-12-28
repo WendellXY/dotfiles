@@ -142,6 +142,13 @@ assert
     && builtins.elem "0x1306a94/tap" (map (t: t.name) hosts.tzeentch.config.homebrew.taps)
     && hosts.tzeentch.config.system.primaryUser == "tzeentch"
     && hosts.tzeentch.config.homebrew.casks == [ ]
+    && builtins.elem "squirrel-app" (map (p: p.name) hosts.changeling.config.homebrew.casks)
+    && !(builtins.elem "squirrel-app" (map (p: p.name) hosts.client.config.homebrew.casks))
+    && builtins.all (f: hosts.changeling.config.home-manager.users.wendell.home.file ? ${f}) [
+      "Library/Rime/default.custom.yaml"
+      "Library/Rime/rime_ice.custom.yaml"
+      "Library/Rime/squirrel.custom.yaml"
+    ]
     && hosts.tzeentch.config.power.sleep.display == "never"
     && hosts.changeling.config.power.sleep.display == null
     && hosts.warp.config.system.defaults.dock.autohide == null

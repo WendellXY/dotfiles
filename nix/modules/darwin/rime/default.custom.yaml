@@ -1,0 +1,15 @@
+patch:
+  schema_list:
+    - schema: rime_ice
+
+  menu/page_size: 7
+
+  # Stay on Squirrel and use Shift_L to toggle Chinese/English internally.
+  # CapsLock keeps its standard uppercase behavior.
+  ascii_composer/good_old_caps_lock: true
+  ascii_composer/switch_key:
+    Caps_Lock: noop
+    Shift_L: commit_code
+    Shift_R: noop
+    Control_L: noop
+    Control_R: noop
