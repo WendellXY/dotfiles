@@ -151,6 +151,11 @@ assert
       "Library/Rime/squirrel.custom.yaml"
     ]
     && hosts.tzeentch.config.power.sleep.display == "never"
+    && !hosts.tzeentch.config.system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.RemoteManagement".RestoreMachineState
+    && !(
+      hosts.changeling.config.system.defaults.CustomSystemPreferences
+      ? "/Library/Preferences/com.apple.RemoteManagement"
+    )
     && hosts.changeling.config.power.sleep.display == null
     && hosts.warp.config.system.defaults.dock.autohide == null
   );

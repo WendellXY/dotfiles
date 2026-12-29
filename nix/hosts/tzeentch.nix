@@ -36,6 +36,9 @@
       harddisk = "never";
     };
   };
+  system.defaults.CustomSystemPreferences."/Library/Preferences/com.apple.RemoteManagement" = {
+    RestoreMachineState = false;
+  };
   system.activationScripts.postActivation.text = ''
     launchctl asuser "$(id -u tzeentch)" sudo -u tzeentch --set-home /usr/bin/defaults -currentHost write com.apple.screensaver idleTime -int 0
   '';
