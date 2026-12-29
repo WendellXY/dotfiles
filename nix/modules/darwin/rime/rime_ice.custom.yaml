@@ -6,6 +6,8 @@ patch:
     collocation_penalty: -8
     rear_penalty: -18
   translator/contextual_suggestions: true
+  translator/max_sentences: 3
+  translator/enable_correction: true
   translator/max_homophones: 9
   translator/max_homographs: 7
 

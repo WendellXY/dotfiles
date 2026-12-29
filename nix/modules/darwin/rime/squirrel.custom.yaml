@@ -1,4 +1,6 @@
 patch:
+  status_icon/show: false
+
   style:
     color_scheme: macos_light
     color_scheme_dark: macos_dark
@@ -24,7 +26,7 @@ patch:
 
   preset_color_schemes/macos_light:
     name: macOS Light
-    back_color: 0xe8ffffff
+    back_color: 0x55ffffff
     text_color: 0x86868b
     hilited_text_color: 0x1d1d1f
     candidate_text_color: 0x1d1d1f
@@ -37,7 +39,7 @@ patch:
 
   preset_color_schemes/macos_dark:
     name: macOS Dark
-    back_color: 0xe0262626
+    back_color: 0x55262626
     text_color: 0x8e8e93
     hilited_text_color: 0xf5f5f7
     candidate_text_color: 0xf5f5f7

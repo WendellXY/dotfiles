@@ -3,7 +3,11 @@ let
   user = config.system.primaryUser;
 in
 {
-  homebrew.casks = [ "squirrel-app" ];
+  # Temporarily installed from the rolling rime/squirrel GitHub Nightly .pkg
+  # (mutable `latest` URL, unsuitable for a pinned Nix fetchurl) to pick up
+  # librime 1.19.0 and macOS 26/27 glass styling. Restore once an official
+  # stable Squirrel release bundles librime >= 1.19.0.
+  # homebrew.casks = [ "squirrel-app" ];
 
   home-manager.users.${user} =
     { lib, ... }:
