@@ -196,6 +196,8 @@ def pressure(home):
     newer = cache(tmp / "arbitrary", 8, ".cargo-build-lock")
     recent = cache(tmp / "recent", 5)
     worktree = cache(trees / "project/tree", 48)
+    warm_worktree = cache(trees / "project/warm", 5)
+    (worktree.parents[1] / "demo").write_bytes(b"bin")
     external = cache(home / "outside", 100)
     (tmp / "linked").symlink_to(home / "outside", target_is_directory=True)
     # A tagged directory without Cargo locks is never sufficient.
@@ -224,14 +226,15 @@ def pressure(home):
         assert check(extra)[0] > m["GIB"] and oldest.exists()
         args.apply = True
         assert check(extra)[0] <= m["GIB"]
-        assert not oldest.exists() and newer.exists()
+        assert not oldest.exists() and newer.exists() and worktree.exists()
         assert (oldest.parents[2] / "package/demo/Cargo.toml").exists()
         args.scratch_days, args.pressure_hours = 3, 24
         check(m["GIB"])
-        assert newer.exists()
+        assert newer.exists() and not worktree.exists() and (worktree.parents[1] / "demo").exists()
+        assert warm_worktree.exists()
         args.scratch_days, args.pressure_hours = 1, 6
         check(m["GIB"])
-        assert not newer.exists() and recent.exists() and worktree.exists()
+        assert not newer.exists() and recent.exists() and warm_worktree.exists()
         assert external.exists() and invalid.exists()
         assert not check()[1]
     print("discovery, pressure, oldest first, task activity and isolation OK")
@@ -311,16 +314,24 @@ def orphan_policy(home):
         second, _ = fixture("b" * 14, 20)
         baseline = check()
         assert check(budget - baseline + 1) <= budget
-        assert not group.exists() and second.exists()
+        assert not group.exists() and not group.parents[2].exists() and not record.exists()
+        assert second.exists()
+        dangling_old = root / "index" / ("ff" + "1" * 14 + ".json")
+        dangling_old.write_text(json.dumps(str(workspace)))
+        old_ts = time.time() - 7200
+        os.utime(dangling_old, (old_ts, old_ts))
+        dangling_new = root / "index" / ("ff" + "2" * 14 + ".json")
+        dangling_new.write_text(json.dumps(str(workspace)))
         old_group, _ = fixture("c" * 14, 70)
         args.orphan_hours, args.immediate_orphans_over_budget = 24, False
         check(budget)
         assert old_group.exists() and second.exists()
+        assert not dangling_old.exists() and dangling_new.exists()
         args.orphan_hours, args.immediate_orphans_over_budget = 1, True
         check()
-        assert not old_group.exists() and second.exists()
+        assert not old_group.exists() and not old_group.parents[2].exists() and second.exists()
         check(budget)
-        assert not second.exists()
+        assert not second.exists() and not second.parents[2].exists()
     print("orphan windows, pressure recovery, locks, mapping and recreation OK")
 
 
@@ -457,6 +468,98 @@ def sccache_policy(home):
     print("temporary scratchpad sccache cleanup OK")
 
 
+def tier2_and_workspace_busy(home):
+    import json
+    from types import SimpleNamespace
+
+    m = runpy.run_path(str(script))
+    run = m["cache_run"]
+    root = home / "central"
+    (root / "index").mkdir(parents=True)
+    args = SimpleNamespace(days=14, scratch_days=1, pressure_hours=6, budget=1,
+                           orphan_hours=1, immediate_orphans_over_budget=True, apply=True)
+    budget = m["GIB"]
+
+    def make_central(key, ws_name, unit_hours, inc_hours):
+        ws = home / ws_name
+        ws.mkdir(exist_ok=True)
+        t = root / "bb" / key
+        debug = t / "debug"
+        debug.mkdir(parents=True)
+        (debug / ".cargo-build-lock").touch()
+        (t / "CACHEDIR.TAG").write_bytes(m["TAG"])
+        (t / ".rustc_info.json").touch()
+        (root / "index" / ("bb" + key + ".json")).write_text(json.dumps(str(ws)))
+        unit = debug / "build/demo/0000000000000001"
+        (unit / "fingerprint").mkdir(parents=True)
+        (unit / "out").mkdir(parents=True)
+        (unit / "out/demo-0000000000000001").write_bytes(b"u" * 65536)
+        inc = debug / "incremental/demo-000000000001"
+        inc.mkdir(parents=True)
+        (inc / "s-1.lock").write_bytes(b"i" * 65536)
+        u_ts = time.time() - unit_hours * 3600
+        i_ts = time.time() - inc_hours * 3600
+        for p in [*unit.rglob("*"), unit]:
+            os.utime(p, (u_ts, u_ts))
+        for p in [*inc.rglob("*"), inc]:
+            os.utime(p, (i_ts, i_ts))
+        latest_ts = max(u_ts, i_ts)
+        for p in (debug / "build/demo", debug / "build", debug / "incremental",
+                  debug / ".cargo-build-lock", debug, t / "CACHEDIR.TAG", t / ".rustc_info.json", t):
+            os.utime(p, (latest_ts, latest_ts))
+        return t, ws, unit, inc
+
+    # 1. Idle >24h central target is swept even if workspace has an idle shell/daemon,
+    #    but still protected if the target itself is busy.
+    t_idle, ws_idle, u_idle, i_idle = make_central("1" * 14, "ws-idle", 30, 30)
+    with patch.dict(run.__globals__, busy=lambda path: path == t_idle):
+        assert not run(root, budget, args, lambda _: None)[1]
+        assert u_idle.exists() and i_idle.exists()
+    with patch.dict(run.__globals__, busy=lambda path: path == ws_idle):
+        assert not run(root, budget, args, lambda _: None)[1]
+        assert not u_idle.exists() and not i_idle.exists()
+
+    # 2. Tier 2: sheds >=pressure_hours incremental first (stopping if back under budget),
+    #    then >=pressure_hours build units, while leaving <pressure_hours active caches warm.
+    t_mid, _, u_mid, i_mid = make_central("2" * 14, "ws-mid", 10, 10)
+    t_hot, _, u_hot, i_hot = make_central("3" * 14, "ws-hot", 2, 2)
+    with patch.dict(run.__globals__, busy=lambda _: False):
+        baseline, failed = run(root, 0, args, lambda _: None)
+        assert not failed and u_mid.exists() and i_mid.exists() and u_hot.exists() and i_hot.exists()
+        # Just barely over budget: dropping i_mid alone brings total <= budget, keeping u_mid warm.
+        assert run(root, budget - baseline + 1024, args, lambda _: None)[0] <= budget
+        assert not i_mid.exists() and u_mid.exists() and u_hot.exists() and i_hot.exists()
+        # Still heavily over budget: drops u_mid (>=6h), keeps t_hot (<6h) untouched.
+        assert not run(root, budget, args, lambda _: None)[1]
+        assert not u_mid.exists() and u_hot.exists() and i_hot.exists()
+
+    # 3. Project target with fresh final binary still sweeps leaked >24h build/incremental under pressure.
+    proj_target = home / "Developer/proj/target"
+    proj_debug = proj_target / "debug"
+    proj_unit = proj_debug / "build/demo/0000000000000002"
+    (proj_unit / "fingerprint").mkdir(parents=True)
+    (proj_unit / "out").mkdir(parents=True)
+    (proj_unit / "out/demo-0000000000000002").write_bytes(b"p" * 65536)
+    (proj_debug / ".cargo-lock").touch()
+    (proj_target / "CACHEDIR.TAG").write_bytes(m["TAG"])
+    old_ts = time.time() - 30 * 3600
+    for p in [*proj_target.rglob("*"), proj_target]:
+        os.utime(p, (old_ts, old_ts))
+    # Touch final binary recently (5m ago).
+    binary = proj_debug / "demo"
+    binary.write_bytes(b"elf")
+    recent_ts = time.time() - 300
+    os.utime(binary, (recent_ts, recent_ts))
+    os.utime(proj_debug, (recent_ts, recent_ts))
+    before, _, artifact_latest = m["_scan_target_details"](proj_target)
+    assert artifact_latest < time.time() - 24 * 3600
+    with patch.dict(run.__globals__, busy=lambda _: False):
+        assert not run(root, budget, args, lambda _: None,
+                       project_targets=[(proj_target, before, artifact_latest)])[1]
+    assert not proj_unit.exists() and binary.exists()
+    print("tier-2 pressure, workspace busy and project artifact sweep OK")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--unit", action="store_true", help="Run only sandbox-safe unit tests")
@@ -474,6 +577,8 @@ if __name__ == "__main__":
         compact_policy(Path(temp).resolve())
     with tempfile.TemporaryDirectory() as temp:
         sccache_policy(Path(temp).resolve())
+    with tempfile.TemporaryDirectory() as temp:
+        tier2_and_workspace_busy(Path(temp).resolve())
     if not cli.unit:
         for version in cli.versions or ["stable"]:
             with tempfile.TemporaryDirectory() as temp:

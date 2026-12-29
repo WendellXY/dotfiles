@@ -103,6 +103,8 @@ def exercise(home, version):
         assert (t / "debug/.cargo-build-lock").exists()
         assert not (t / "debug/.cargo-lock").exists()
         assert (project / "target/debug/demo").exists()
+        for leaked in ("build", "incremental", ".fingerprint", "deps"):
+            assert not (project / "target/debug" / leaked).exists(), f"clippy leaked target/debug/{leaked}"
         clean(True)
         (project / "build.rs").write_text("""
 fn main() {

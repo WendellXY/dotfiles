@@ -8,8 +8,12 @@ import sys
 import tempfile
 import tomllib
 
-COMMANDS = set("build b check c test t run r bench rustc rustdoc doc d clippy metadata clean fix tree".split())
-BUILD = 'build.build-dir="{cargo-cache-home}/workstation-build/{workspace-path-hash}"'
+COMMANDS = set(
+    "build b check c test t run r bench rustc rustdoc doc d clippy nextest zigbuild metadata clean fix tree".split()
+)
+EXTERNAL_COMMANDS = frozenset({"clippy", "nextest", "zigbuild"})
+BUILD_DIR = "{cargo-cache-home}/workstation-build/{workspace-path-hash}"
+BUILD = f'build.build-dir="{BUILD_DIR}"'
 
 
 def custom_layout(home):
@@ -86,6 +90,10 @@ def main():
         base.extend(["--config", BUILD])
         if opts[0] not in {"metadata", "clean", "tree"}:
             remember(base, opts, home)
+        if opts[0] in EXTERNAL_COMMANDS:
+            # External subcommands (e.g. cargo-clippy, cargo-nextest) spawn a child
+            # cargo process directly without forwarding the outer --config flag.
+            os.environ["CARGO_BUILD_BUILD_DIR"] = BUILD_DIR
     os.execv(cargo, base + args)
 
 

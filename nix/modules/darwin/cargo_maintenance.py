@@ -60,7 +60,16 @@ def profiles(t, marker=".cargo-lock"):
                     yield child
 
 
-def groups(p):
+def incremental_groups(p):
+    inc = p / "incremental"
+    if directory(inc):
+        for d in inc.iterdir():
+            if (directory(d) and re.fullmatch(r"[\w-]+-[a-z0-9]{10,16}", d.name)
+                    and any(f.name.startswith("s-") and f.suffix == ".lock" for f in d.iterdir())):
+                yield [d]
+
+
+def groups(p, *, include_incremental=True):
     # Cargo <= 1.99 pairs output names with a fingerprint via the unit hash.
     fp = p / ".fingerprint"
     old = {}
@@ -88,12 +97,8 @@ def groups(p):
                             and directory(unit / "fingerprint") and directory(unit / "out")):
                         yield [unit]
 
-    inc = p / "incremental"
-    if directory(inc):
-        for d in inc.iterdir():
-            if (directory(d) and re.fullmatch(r"[\w-]+-[a-z0-9]{10,16}", d.name)
-                    and any(f.name.startswith("s-") and f.suffix == ".lock" for f in d.iterdir())):
-                yield [d]
+    if include_incremental:
+        yield from incremental_groups(p)
 
 
 def _stale_path(path, name, info, cutoff, uid):
@@ -214,12 +219,29 @@ def superseded_groups(profile, keep=2):
 
 
 def _delete_groups(stale_groups):
+    # Preserve parent directory timestamps while holding Cargo's lock so
+    # maintenance deletions never reset a workspace's idle age.
+    parents = {}
+    for group in stale_groups:
+        for item in group:
+            parent = item.parent
+            if parent not in parents:
+                try:
+                    st = parent.lstat()
+                    parents[parent] = (st.st_atime_ns, st.st_mtime_ns)
+                except OSError:
+                    pass
     for group in stale_groups:
         for item in group:
             if item.is_dir():
                 shutil.rmtree(item)
             else:
                 item.unlink()
+    for parent, times in parents.items():
+        try:
+            os.utime(parent, ns=times)
+        except OSError:
+            pass
 
 
 def remove_groups(profile, cutoff, apply, candidates=None):
@@ -230,21 +252,26 @@ def remove_groups(profile, cutoff, apply, candidates=None):
     return len(stale_groups)
 
 
-def _scan_target(target, scratch=False):
+ARTIFACT_DIRS = frozenset({"build", "incremental", ".fingerprint", "deps"})
+
+
+def _scan_target_details(target, scratch=False):
     uid = os.getuid()
     root_path = os.fspath(target)
     root_info = os.lstat(root_path)
     seen = {(root_info.st_dev, root_info.st_ino)}
     total = root_info.st_blocks * 512
     latest = 0
+    artifact_latest = 0
     if root_info.st_uid != uid or target.name == ".git" or target.name == "Cargo.toml":
         latest = float("inf")
+        artifact_latest = float("inf")
     else:
         latest = root_info.st_mtime
     if stat.S_ISDIR(root_info.st_mode):
-        stack = [(root_path, False, True)]
+        stack = [(root_path, False, True, False)]
         while stack:
-            current, in_package, is_root = stack.pop()
+            current, in_package, is_root, in_artifacts = stack.pop()
             with os.scandir(current) as it:
                 for entry in it:
                     info = entry.stat(follow_symlinks=False)
@@ -252,17 +279,29 @@ def _scan_target(target, scratch=False):
                     if key not in seen:
                         seen.add(key)
                         total += info.st_blocks * 512
+                    is_dir = stat.S_ISDIR(info.st_mode)
+                    child_in_artifacts = in_artifacts or (not is_root and is_dir and entry.name in ARTIFACT_DIRS)
                     if latest != float("inf"):
                         name = entry.name
                         if info.st_uid != uid or name == ".git":
                             latest = float("inf")
+                            artifact_latest = float("inf")
                         elif name == "Cargo.toml" and not (scratch and in_package):
                             latest = float("inf")
-                        elif info.st_mtime > latest:
-                            latest = info.st_mtime
-                    if stat.S_ISDIR(info.st_mode):
+                            artifact_latest = float("inf")
+                        else:
+                            if info.st_mtime > latest:
+                                latest = info.st_mtime
+                            if (in_artifacts or child_in_artifacts) and info.st_mtime > artifact_latest:
+                                artifact_latest = info.st_mtime
+                    if is_dir:
                         child_in_package = in_package or (scratch and is_root and entry.name == "package")
-                        stack.append((entry.path, child_in_package, False))
+                        stack.append((entry.path, child_in_package, False, child_in_artifacts))
+    return total, latest, artifact_latest
+
+
+def _scan_target(target, scratch=False):
+    total, latest, _ = _scan_target_details(target, scratch=scratch)
     return total, latest
 
 
@@ -507,6 +546,79 @@ def missing_workspace(workspace):
     return False
 
 
+SCAFFOLD_FILES = frozenset({"CACHEDIR.TAG", ".rustc_info.json", *LOCKS})
+
+
+def _empty_scaffold(target):
+    uid = os.getuid()
+    stack = [os.fspath(target)]
+    while stack:
+        with os.scandir(stack.pop()) as it:
+            for entry in it:
+                st = entry.stat(follow_symlinks=False)
+                if st.st_uid != uid or entry.name in {".git", "Cargo.toml"}:
+                    return False
+                if stat.S_ISDIR(st.st_mode):
+                    stack.append(entry.path)
+                elif not stat.S_ISREG(st.st_mode) or entry.name not in SCAFFOLD_FILES:
+                    return False
+    return True
+
+
+def _prune_empty_orphan(root, target, workspace):
+    with contextlib.ExitStack() as stack:
+        found = list(profiles(target, ".cargo-build-lock"))
+        for profile in found:
+            lock_profile(stack, profile, ".cargo-build-lock")
+        with _busy_snapshot():
+            if busy(target) or (workspace and busy(workspace)):
+                return False
+        if (not owned_dir(target) or workspace_for(root, target) != workspace
+                or set(profiles(target, ".cargo-build-lock")) != set(found)
+                or not missing_workspace(workspace) or not _empty_scaffold(target)):
+            return False
+        shutil.rmtree(target)
+    record = root / "index" / (target.parent.name + target.name + ".json")
+    try:
+        st = record.lstat()
+        if stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid():
+            record.unlink()
+    except OSError:
+        pass
+    try:
+        target.parent.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+def _prune_dangling_index(root, cutoff, apply):
+    index = root / "index"
+    if not owned_dir(index):
+        return 0
+    uid = os.getuid()
+    removed = 0
+    for record in index.iterdir():
+        if not re.fullmatch(r"[0-9a-f]{16}\.json", record.name):
+            continue
+        try:
+            st = record.lstat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != uid or st.st_mtime >= cutoff:
+            continue
+        stem = record.stem
+        if (root / stem[:2] / stem[2:]).exists():
+            continue
+        if apply:
+            try:
+                record.unlink()
+            except OSError:
+                continue
+        removed += 1
+    return removed
+
+
 def central_sweep(target, workspace, cutoff, apply, *, orphan=False):
     with contextlib.ExitStack() as stack:
         found = list(profiles(target, ".cargo-build-lock"))
@@ -516,7 +628,7 @@ def central_sweep(target, workspace, cutoff, apply, *, orphan=False):
         if not stale_groups:
             return 0
         with _busy_snapshot():
-            if last_write(target) >= cutoff or busy(target) or (workspace and busy(workspace)):
+            if last_write(target) >= cutoff or busy(target) or (orphan and workspace and busy(workspace)):
                 return 0
         if orphan:
             # The workspace or its mapping can reappear during inventory.
@@ -529,15 +641,21 @@ def central_sweep(target, workspace, cutoff, apply, *, orphan=False):
         return len(stale_groups)
 
 
-def central_compact(target, workspace, cutoff, apply, keep=2):
+def _profile_markers(target, kind):
+    if kind == "central":
+        return [(p, ".cargo-build-lock") for p in profiles(target, ".cargo-build-lock")]
+    return list(scratch_profiles(target).items())
+
+
+def target_group_sweep(target, kind, cutoff, apply, *, candidates_fn):
     with contextlib.ExitStack() as stack:
-        found = list(profiles(target, ".cargo-build-lock"))
-        for profile in found:
-            lock_profile(stack, profile, ".cargo-build-lock")
+        found = _profile_markers(target, kind)
+        for profile, marker in found:
+            lock_profile(stack, profile, marker)
         stale_groups = [
             group
-            for p in found
-            for group in superseded_groups(p, keep=keep)
+            for profile, _ in found
+            for group in candidates_fn(profile)
             if stale(group, cutoff)
         ]
         if not stale_groups:
@@ -550,14 +668,22 @@ def central_compact(target, workspace, cutoff, apply, keep=2):
         return len(stale_groups)
 
 
+def central_compact(target, workspace, cutoff, apply, keep=2):
+    return target_group_sweep(
+        target, "central", cutoff, apply,
+        candidates_fn=lambda p: superseded_groups(p, keep=keep),
+    )
+
+
 class Priority(IntEnum):
     ORPHAN = 0
     TEMPORARY = 1
     CENTRAL = 2
     WORKTREE = 3
+    PROJECT = 4
 
 
-def cache_run(root, total, args, report, scratch_tasks=()):
+def cache_run(root, total, args, report, scratch_tasks=(), project_targets=()):
     # Account for all roots before selecting any early eviction candidates.
     now = time.time()
     pending = []
@@ -565,8 +691,8 @@ def cache_run(root, total, args, report, scratch_tasks=()):
     for task, temporary in scratch_tasks:
         try:
             for t, kind in _walk_scratch(task, include_sccache=temporary):
-                before, latest = _scan_target(t, scratch=True)
-                stamp = max(task.stat().st_mtime, latest)
+                before, latest, artifact_latest = _scan_target_details(t, scratch=True)
+                stamp = max(task.stat().st_mtime, latest) if temporary else artifact_latest
                 priority = Priority.TEMPORARY if temporary else Priority.WORKTREE
                 pending.append((priority, stamp, t, task, before, kind))
                 total += before
@@ -588,6 +714,10 @@ def cache_run(root, total, args, report, scratch_tasks=()):
         except OSError as error:
             report(f"skipped {t}: {error}")
             failed = True
+    for t, before, latest in project_targets:
+        pending.append((Priority.PROJECT, latest, t, None, before, "project"))
+
+    pressure_candidates = []
     for priority, stamp, t, owner, before, kind in sorted(pending):
         pressure = total > args.budget * GIB
         hours = args.days * 24
@@ -595,32 +725,112 @@ def cache_run(root, total, args, report, scratch_tasks=()):
             hours = args.pressure_hours if pressure else args.scratch_days * 24
         elif priority == Priority.ORPHAN:
             hours = 0 if pressure and args.immediate_orphans_over_budget else args.orphan_hours
-        elif priority == Priority.CENTRAL and owner and pressure:
-            hours = 24
+        elif priority in (Priority.CENTRAL, Priority.WORKTREE, Priority.PROJECT) and pressure:
+            if priority != Priority.CENTRAL or owner:
+                hours = 24
         cutoff = now - hours * 3600
         count = 0
         try:
             compacted = False
-            if stamp < cutoff:
+            pruned = False
+            if priority == Priority.PROJECT:
+                if not pressure:
+                    continue
+                if stamp < cutoff:
+                    count = target_group_sweep(t, kind, cutoff, args.apply, candidates_fn=groups)
+                else:
+                    compacted = True
+                    count = target_group_sweep(
+                        t, kind, now - 60, args.apply,
+                        candidates_fn=lambda p: superseded_groups(p, keep=2),
+                    )
+            elif stamp < cutoff:
                 if kind == "central":
                     count = central_sweep(t, owner, cutoff, args.apply, orphan=priority == Priority.ORPHAN)
+                    if priority == Priority.ORPHAN and args.apply:
+                        pruned = _prune_empty_orphan(root, t, owner)
                 elif kind == "sccache":
                     count = sccache_sweep(owner, t, cutoff, args.apply)
+                elif priority == Priority.WORKTREE and pressure:
+                    count = target_group_sweep(t, kind, cutoff, args.apply, candidates_fn=groups)
                 else:
                     count = scratch_sweep(owner, t, cutoff, args.apply)
-            elif priority == Priority.CENTRAL and owner and pressure:
+            elif pressure and (
+                (priority == Priority.CENTRAL and owner) or priority == Priority.WORKTREE
+            ):
                 compacted = True
-                count = central_compact(t, owner, now - 60, args.apply)
-            after = size(t) if count and args.apply else before
+                count = target_group_sweep(
+                    t, kind, now - 60, args.apply,
+                    candidates_fn=lambda p: superseded_groups(p, keep=2),
+                )
+            if pruned:
+                after = 0
+            elif count and args.apply:
+                after = size(t)
+            else:
+                after = before
             total -= before - after
-            label = f"{priority.name.lower()}, compact" if compacted else f"{priority.name.lower()}, {hours}h"
-            report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups "
-                   f"({label})")
+            if priority != Priority.PROJECT or count:
+                if pruned and not count:
+                    label = f"{priority.name.lower()}, pruned"
+                elif compacted:
+                    label = f"{priority.name.lower()}, compact"
+                else:
+                    label = f"{priority.name.lower()}, {hours}h"
+                report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups "
+                       f"({label})")
+            if after > 0 and (
+                (priority == Priority.CENTRAL and owner)
+                or priority in (Priority.WORKTREE, Priority.PROJECT)
+            ):
+                pressure_candidates.append((stamp, priority, t, owner, after, kind))
         except BlockingIOError:
             report(f"busy, skipped {t}")
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             report(f"skipped {t}: {error}")
             failed = True
+
+    # Tier 2: if still over budget after 24h sweeps and keep=2 compaction,
+    # shed oldest caches beyond pressure_hours (incremental first, then build
+    # groups, then keep=1 superseded variants) until back within budget.
+    if total > args.budget * GIB and pressure_candidates:
+        pressure_cutoff = now - args.pressure_hours * 3600
+        tiers = [
+            ("incremental", lambda p: incremental_groups(p)),
+            ("pressure", lambda p: groups(p, include_incremental=False)),
+            ("compact-1", lambda p: superseded_groups(p, keep=1)),
+        ]
+        # Track current size per candidate across Tier 2 phases.
+        state = [list(item) for item in sorted(pressure_candidates)]
+        for phase, candidates_fn in tiers:
+            if total <= args.budget * GIB:
+                break
+            for item in state:
+                if total <= args.budget * GIB:
+                    break
+                stamp, priority, t, owner, before, kind = item
+                if before <= 0:
+                    continue
+                if phase == "pressure" and stamp >= pressure_cutoff:
+                    continue
+                try:
+                    count = target_group_sweep(
+                        t, kind, pressure_cutoff, args.apply, candidates_fn=candidates_fn,
+                    )
+                    if not count:
+                        continue
+                    after = size(t) if args.apply else before
+                    item[4] = after
+                    total -= before - after
+                    report(f"{t} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups "
+                           f"({priority.name.lower()}, {phase}, {args.pressure_hours}h)")
+                except BlockingIOError:
+                    report(f"busy, skipped {t}")
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    report(f"skipped {t}: {error}")
+                    failed = True
+
+    _prune_dangling_index(root, now - 3600, args.apply)
     return total, failed
 
 
@@ -628,9 +838,10 @@ def run(root, args, report):
     cutoff = time.time() - args.days * 86400
     total = 0
     failed = False
+    project_targets = []
     for t in targets(root):
         try:
-            before = size(t)
+            before, _, artifact_latest = _scan_target_details(t)
             count = 0
             for profile in profiles(t):
                 try:
@@ -639,13 +850,17 @@ def run(root, args, report):
                     report(f"busy, skipped {profile!s}")
             after = size(t) if args.apply and count else before
             total += after
+            project_targets.append((t, after, artifact_latest))
             report(f"{t!s} {before/GIB:.3f} GiB -> {after/GIB:.3f} GiB, {count} eligible groups")
         except (OSError, ValueError) as error:
             report(f"skipped {t!s}: {error}")
             failed = True
     if args.scratch_days:
         scratch = temporary_tasks(root.parent)
-        total, errors = cache_run(root.parent / ".cargo/workstation-build", total, args, report, scratch)
+        total, errors = cache_run(
+            root.parent / ".cargo/workstation-build", total, args, report,
+            scratch, project_targets=project_targets,
+        )
         failed |= errors
     free = shutil.disk_usage(root).free
     report(f"targets {total/GIB:.2f} GiB, free {free/GIB:.2f} GiB")
