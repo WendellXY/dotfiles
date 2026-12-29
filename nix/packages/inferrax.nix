@@ -8,16 +8,16 @@
 }:
 rustPlatform.buildRustPackage {
   pname = "inferrax";
-  version = "0.1.1-unstable-2026-12-26";
+  version = "0.2.0-unstable-2026-12-29";
 
   src = fetchFromGitHub {
     owner = "erfanzar";
     repo = "inferrax";
-    rev = "122c14fdf2414d1f97b5277ca21e477320c1ff1d";
-    hash = "sha256-ObRu/ON6gufWdEy0cDMiiWD2Abx+NO6vapXPs6m1qYw=";
+    rev = "74f2b0414d8557fcc804db5e69f66098a23f8f93";
+    hash = "sha256-mPVv9j2E21xtSXRZsZOokbK1H+oC7PwlDSz+2l9wchg=";
   };
 
-  cargoHash = "sha256-7dlxlSciGSy/XbYRkvT118SDpcttoiGD5kj5p8uP2og=";
+  cargoHash = "sha256-+97XAncB6FeHZqtcdEwJWTwVi+TM3YNOtLqXghPOCQU=";
 
   nativeBuildInputs = [ llvmPackages.lld ];
 
