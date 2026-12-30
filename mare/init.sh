@@ -1,6 +1,11 @@
 # Mare interactive initialization (~/.config/mare/init.sh)
 
 # -------------------------------
+# Shell Options
+# -------------------------------
+shopt -s autocd
+
+# -------------------------------
 # Editor & Environment
 # -------------------------------
 export EDITOR="nvim"
