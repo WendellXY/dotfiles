@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Mare `?` inline command synthesizer targeting a local/private OpenAI-compatible server."""
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE_URL = os.environ.get("MARE_AI_URL", "http://10.144.144.6:11435/v1").rstrip("/")
+MODEL = os.environ.get("MARE_AI_MODEL", "mlx-community/Qwen3.5-9B-4bit")
+API_KEY = os.environ.get("MARE_AI_API_KEY", "")
+TIMEOUT_SECS = float(os.environ.get("MARE_AI_TIMEOUT", "12"))
+
+
+def main() -> int:
+    raw = sys.stdin.read().strip()
+    if raw:
+        try:
+            env = json.loads(raw)
+        except json.JSONDecodeError:
+            env = {"input": raw}
+    else:
+        env = {"input": os.environ.get("MARE_INPUT", "")}
+
+    prompt = (env.get("input") or "").strip()
+    if not prompt:
+        return 0
+
+    ctx = env.get("context") or {}
+    os_name = ctx.get("os", "macos-bsd")
+    arch = ctx.get("arch", "")
+    cwd = env.get("cwd") or ctx.get("cwd") or os.getcwd()
+    last_exit = env.get("last_exit")
+    last_cmd = env.get("last_command")
+    entries = ctx.get("entries") or []
+    targets = ctx.get("targets") or []
+    history = ctx.get("recent_history") or []
+
+    ctx_lines = [f"os: {os_name} ({arch})", f"cwd: {cwd}"]
+    if entries:
+        ctx_lines.append("entries: " + ", ".join(entries[:20]))
+    if targets:
+        ctx_lines.append("project_targets: " + ", ".join(targets[:16]))
+    if history:
+        ctx_lines.append("recent_cwd_commands: " + " | ".join(history[-6:]))
+    if last_cmd:
+        ctx_lines.append(f"last_command (exit {last_exit}): {last_cmd}")
+
+    system = (
+        f"You are an expert {os_name} shell command generator. "
+        "Output ONLY the exact POSIX/Bash shell command to fulfill the user's request. "
+        "Never include explanations, prose, comments, or markdown code fences. "
+        "Prefer exact flags compatible with the target OS (BSD vs GNU) and project targets when relevant."
+    )
+    user = "\n".join(ctx_lines) + f"\n\nrequest: {prompt}"
+
+    body = {
+        "model": MODEL,
+        "temperature": 0.0,
+        "max_tokens": 192,
+        "reasoning_effort": "off",
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+    }
+
+    headers = {"Content-Type": "application/json"}
+    if API_KEY:
+        headers["Authorization"] = f"Bearer {API_KEY}"
+
+    req = urllib.request.Request(
+        f"{BASE_URL}/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT_SECS) as resp:
+            payload = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as err:
+        sys.stderr.write(f"ai-prefill: request to {BASE_URL} failed: {err}\n")
+        return 1
+    except Exception as err:
+        sys.stderr.write(f"ai-prefill: {err}\n")
+        return 1
+
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        sys.stderr.write(f"ai-prefill: unexpected response: {payload}\n")
+        return 1
+
+    cmd = (content or "").strip()
+    if cmd.startswith("```"):
+        lines = cmd.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```":
+            cmd = "\n".join(lines[1:-1]).strip()
+    if not cmd:
+        sys.stderr.write("ai-prefill: model returned empty command\n")
+        return 1
+
+    sys.stdout.write(cmd + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,124 @@
+# Mare configuration (~/.config/mare/config.toml)
+
+[composer]
+default_mode = "exec"
+
+# `? ` — Local private-network AI inline command synthesis (prefills into `exec` for review)
+[composer.modes.ai]
+trigger = "?"
+icon = "✦"
+color = "#7dcfff"
+description = "Local AI command prefill (Qwen3.5-9B)"
+osc_ai_state = true
+syntax = "plain"
+
+[composer.modes.ai.handler]
+type = "command"
+argv = ["~/.config/mare/plugins/ai-prefill"]
+stdin = "json"
+output = "prefill"
+prefill_mode = "exec"
+include_context = true
+timeout_ms = 12000
+
+[composer.modes.ai.handler.env]
+MARE_AI_URL = "http://10.144.144.6:11435/v1"
+MARE_AI_MODEL = "mlx-community/Qwen3.5-9B-4bit"
+
+# `@ ` / `@<target> ` — Agent / Q&A delegation (`@<Tab>` completes static + dynamic targets)
+[composer.modes.agent]
+trigger = "@"
+icon = "󰚩"
+color = "#bb9af7"
+description = "Agent & local Q&A"
+accepts_target = true
+default_target = "ask"
+oneshot = true
+syntax = "plain"
+
+[composer.modes.agent.target_provider]
+command = ["~/.config/mare/plugins/agent-targets"]
+timeout_ms = 1000
+cache_ttl_ms = 5000
+
+[composer.modes.agent.handler]
+type = "command"
+argv = ["~/.config/mare/plugins/ai-ask"]
+stdin = "json"
+output = "tty"
+include_context = true
+
+[composer.modes.agent.handler.env]
+MARE_AI_URL = "http://10.144.144.6:11435/v1"
+MARE_AI_MODEL = "mlx-community/Qwen3.5-9B-4bit"
+
+[composer.modes.agent.targets.ask]
+description = "Fast local streaming Q&A (Qwen3.5-9B)"
+icon = "󰚩"
+color = "#7dcfff"
+
+[composer.modes.agent.targets.local]
+description = "Basis agent on local Qwen3.5-9B (8K ctx)"
+icon = "󰚩"
+color = "#9ece6a"
+stdin = "none"
+argv = ["~/.cargo/bin/basis", "spawn", "--approve", "prompt", "{input}"]
+
+[composer.modes.agent.targets.local.env]
+BASIS_BASE_URL = "http://10.144.144.6:11435/v1"
+BASIS_MODEL = "mlx-community/Qwen3.5-9B-4bit"
+
+[composer.modes.agent.targets.basis]
+description = "Basis agent (default configured provider)"
+icon = "󰚩"
+color = "#bb9af7"
+stdin = "none"
+argv = ["~/.cargo/bin/basis", "spawn", "--approve", "prompt", "{input}"]
+
+[composer.modes.agent.targets.codex]
+description = "Codex CLI agent"
+icon = "󰧑"
+color = "#e0af68"
+stdin = "none"
+argv = ["~/.cargo/bin/codex", "{input}"]
+
+# `:py ` — Inline Python evaluator (Nerd Font icon; hints/history disabled)
+[composer.modes.py]
+trigger = ":py"
+icon = ""
+color = "#ffd43b"
+description = "Python 3 evaluator"
+syntax = "none"
+history = false
+hints = false
+
+[composer.modes.py.handler]
+type = "command"
+argv = ["python3", "-c", "{input}"]
+stdin = "none"
+output = "tty"
+
+# `:js ` — Inline Node.js evaluator (Nerd Font icon; hints/history disabled)
+[composer.modes.js]
+trigger = ":js"
+icon = ""
+color = "#f7df1e"
+description = "Node.js evaluator"
+syntax = "none"
+history = false
+hints = false
+
+[composer.modes.js.handler]
+type = "command"
+argv = ["node", "-e", "{input}"]
+stdin = "none"
+output = "tty"
+
+[abbreviations]
+vim = "nvim"
+ls = "eza -a --icons --group-directories-first"
+ll = "eza -al --icons --group-directories-first"
+tree = "eza --tree --icons --group-directories-first"
+gs = "git status"
+ga = "git add -A"
+gd = "git diff"

@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Dynamic target provider for Mare's `@` mode (discovers `.basis/templates/*.md`)."""
+
+import json
+import os
+from pathlib import Path
+
+
+def main() -> int:
+    cwd = Path(os.environ.get("MARE_CWD", os.getcwd()))
+    templates_dir = cwd / ".basis" / "templates"
+    items = []
+    if templates_dir.is_dir():
+        for p in sorted(templates_dir.glob("*.md")):
+            name = p.stem
+            if name:
+                items.append({"name": name, "description": f"template: {p.name}"})
+    print(json.dumps(items))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

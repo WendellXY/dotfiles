@@ -3,9 +3,9 @@ BASE_DIR   :=$(dir $(abspath $(lastword $(MAKEFILE_LIST))))
 ${HOME}/.config:
 	mkdir -p ${HOME}/.config
 
-.PHONY: install terminal brew nix rime nvim nushell nushell-linux fish zsh fastfetch starship atuin alacritty wezterm kitty warp ghostty zed bat yazi sketchybar aerospace yabai tmux
+.PHONY: install terminal brew nix rime nvim nushell nushell-linux fish zsh mare fastfetch starship atuin alacritty wezterm kitty warp ghostty zed bat yazi sketchybar aerospace yabai tmux
 
-terminal: nvim zsh fastfetch starship atuin tmux bat yazi
+terminal: nvim zsh mare fastfetch starship atuin tmux bat yazi
 
 install: terminal fish kitty wezterm ghostty zed aerospace
 
@@ -166,3 +166,10 @@ tmux: | ${HOME}/.config/tmux
 
 ${HOME}/.config/tmux: ${HOME}/.config
 	ln -sfn ${BASE_DIR}/tmux ${HOME}/.config/tmux
+
+# MARK: mare
+mare: | ${HOME}/.config/mare
+	@echo "Mare configuration installed"
+
+${HOME}/.config/mare: ${HOME}/.config
+	ln -sfn ${BASE_DIR}/mare ${HOME}/.config/mare
