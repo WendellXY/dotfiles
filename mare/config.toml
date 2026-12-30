@@ -160,3 +160,16 @@ execute_prefix = "__atuin_accept__:"
 ATUIN_SHELL = "bash"
 ATUIN_LOG = "error"
 ATUIN_QUERY = "{buffer}"
+
+# Up arrow (on first line, when no menu is open): Atuin up-arrow search (matches Zsh)
+[[keybinding]]
+key = "up"
+command = ["atuin", "search", "--shell-up-key-binding", "-i"]
+capture = "stderr"
+action = "replace"
+execute_prefix = "__atuin_accept__:"
+
+[keybinding.env]
+ATUIN_SHELL = "bash"
+ATUIN_LOG = "error"
+ATUIN_QUERY = "{buffer}"
