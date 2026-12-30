@@ -136,3 +136,27 @@ on = ["startup", "cd"]
 watch = ["up:.envrc"]
 command = ["direnv", "export", "json"]
 output = "env-json"
+
+# atuin: async fire-and-forget history sync after each exec command (0ms prompt blocking)
+[[middleware]]
+name = "atuin"
+on = "after_exec"
+modes = ["exec"]
+command = [
+  "sh",
+  "-c",
+  "command -v atuin >/dev/null 2>&1 || exit 0; id=$(ATUIN_LOG=error atuin history start -- \"$MARE_COMMAND\") && [ -n \"$id\" ] && ATUIN_LOG=error atuin history end --exit \"$MARE_EXIT\" --duration \"$((MARE_DURATION_MS * 1000000))\" -- \"$id\"",
+]
+
+# Ctrl-R: Atuin interactive history search (Enter executes directly, Tab edits in buffer)
+[[keybinding]]
+key = "ctrl-r"
+command = ["atuin", "search", "-i"]
+capture = "stderr"
+action = "replace"
+execute_prefix = "__atuin_accept__:"
+
+[keybinding.env]
+ATUIN_SHELL = "bash"
+ATUIN_LOG = "error"
+ATUIN_QUERY = "{buffer}"

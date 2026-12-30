@@ -69,3 +69,14 @@ if command -v zoxide >/dev/null 2>&1; then
 
   complete -F __mare_z_complete -o nospace -- z
 fi
+
+# -------------------------------
+# Atuin session ID (paired with Mare's async `after_exec` middleware & Ctrl-R keybinding)
+# -------------------------------
+if command -v atuin >/dev/null 2>&1; then
+  if [[ -z "${ATUIN_SESSION:-}" || "${ATUIN_SHLVL:-}" != "$SHLVL" ]]; then
+    ATUIN_SESSION="$(command atuin uuid)"
+    export ATUIN_SESSION
+    export ATUIN_SHLVL="$SHLVL"
+  fi
+fi
