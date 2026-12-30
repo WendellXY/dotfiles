@@ -122,3 +122,17 @@ tree = "eza --tree --icons --group-directories-first"
 gs = "git status"
 ga = "git add -A"
 gd = "git diff"
+
+# zoxide: async fire-and-forget directory tracking on cd (0ms prompt blocking)
+[[middleware]]
+name = "zoxide"
+on = "cd"
+command = ["zoxide", "add", "--", "{cwd}"]
+
+# direnv: incremental env-json sync on startup, cd, or nearest ancestor .envrc edit
+[[middleware]]
+name = "direnv"
+on = ["startup", "cd"]
+watch = ["up:.envrc"]
+command = ["direnv", "export", "json"]
+output = "env-json"
