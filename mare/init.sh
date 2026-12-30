@@ -1,7 +1,34 @@
 # Mare interactive initialization (~/.config/mare/init.sh)
 
-# Clean zoxide navigation (`z` / `zi`) paired with Mare's async `on = "cd"` middleware.
-# Avoids `zoxide init bash`'s per-prompt subshell and `\e[5n]` readline hack.
+# -------------------------------
+# Editor & Environment
+# -------------------------------
+export EDITOR="nvim"
+export VISUAL="nvim"
+export FZF_DEFAULT_COMMAND='rg --files'
+export FZF_CTRL_T_COMMAND="$FZF_DEFAULT_COMMAND"
+
+# -------------------------------
+# PATH Configuration
+# -------------------------------
+if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
+  [[ -d "/opt/homebrew/bin" ]] && export PATH="/opt/homebrew/bin:$PATH"
+  [[ -n "${GHOSTTY_BIN_DIR:-}" ]] && export PATH="$GHOSTTY_BIN_DIR:$PATH"
+fi
+
+[[ -d "/opt/homebrew/opt/rustup/bin" ]] && export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+export BUN_INSTALL="$HOME/.bun"
+[[ -d "$BUN_INSTALL/bin" ]] && export PATH="$BUN_INSTALL/bin:$PATH"
+[[ -d "$HOME/.cargo/bin" ]] && export PATH="$HOME/.cargo/bin:$PATH"
+[[ -d "$HOME/.local/bin" ]] && export PATH="$HOME/.local/bin:$PATH"
+[[ -d "$HOME/.gem/ruby/3.3.0/bin" ]] && export PATH="$HOME/.gem/ruby/3.3.0/bin:$PATH"
+
+export npm_config_prefix="$HOME/.npm-global"
+[[ -d "$HOME/.npm-global/bin" ]] && export PATH="$HOME/.npm-global/bin:$PATH"
+
+# -------------------------------
+# zoxide (`z` / `zi`) paired with Mare's async `on = "cd"` middleware
+# -------------------------------
 if command -v zoxide >/dev/null 2>&1; then
   z() {
     if [[ $# -eq 0 ]]; then
