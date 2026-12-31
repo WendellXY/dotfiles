@@ -173,3 +173,33 @@ execute_prefix = "__atuin_accept__:"
 ATUIN_SHELL = "bash"
 ATUIN_LOG = "error"
 ATUIN_QUERY = "{buffer}"
+
+# Ctrl-T: fzf fuzzy file picker (uses FZF_CTRL_T_COMMAND, inserts quoted selection(s))
+[[keybinding]]
+key = "ctrl-t"
+command = [
+  "bash",
+  "-c",
+  "sel=$(eval \"${FZF_CTRL_T_COMMAND:-rg --files}\" 2>/dev/null | fzf --multi --height=40% --layout=reverse) || exit 1; [ -n \"$sel\" ] || exit 1; out=''; while IFS= read -r f; do printf -v q '%q' \"$f\"; out=\"${out}${q} \"; done <<< \"$sel\"; printf '%s' \"$out\"",
+]
+capture = "stdout"
+action = "insert"
+
+# Alt-C: fzf fuzzy directory cd
+[[keybinding]]
+key = "alt-c"
+command = [
+  "bash",
+  "-c",
+  "dir=$(fzf --height=40% --layout=reverse --walker=dir,follow,hidden --walker-skip=.git,node_modules,target) || exit 1; [ -n \"$dir\" ] || exit 1; printf 'cd -- %q' \"$dir\"",
+]
+capture = "stdout"
+action = "execute"
+
+# senate: Clap CompleteEnv dynamic completions (live committees, senators, threads)
+[[completer]]
+commands = ["senate"]
+format = "clap"
+
+[completer.env]
+SENATE_COMPLETE = "fish"

@@ -1,9 +1,12 @@
 # Mare interactive initialization (~/.config/mare/init.sh)
 
 # -------------------------------
-# Shell Options
+# Shell Options & Terminal
 # -------------------------------
 shopt -s autocd
+if [[ -t 1 ]] && command -v tabs >/dev/null 2>&1; then
+  tabs -2 2>/dev/null
+fi
 
 # -------------------------------
 # Editor & Environment
