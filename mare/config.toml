@@ -34,6 +34,7 @@ description = "Agent & local Q&A"
 accepts_target = true
 default_target = "ask"
 oneshot = true
+osc_ai_state = true
 syntax = "plain"
 
 [composer.modes.agent.target_provider]

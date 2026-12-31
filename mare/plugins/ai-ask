@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -11,6 +12,65 @@ BASE_URL = os.environ.get("MARE_AI_URL", "http://10.144.144.6:11435/v1").rstrip(
 MODEL = os.environ.get("MARE_AI_MODEL", "mlx-community/Qwen3.5-9B-4bit")
 API_KEY = os.environ.get("MARE_AI_API_KEY", "")
 TIMEOUT_SECS = float(os.environ.get("MARE_AI_TIMEOUT", "45"))
+
+
+class ThinkingSpinner:
+    """Lightweight TTY-only stderr waiting indicator with a grace period."""
+
+    FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def __init__(self, grace_secs: float = 0.1, interval_secs: float = 0.08) -> None:
+        self._enabled = sys.stderr.isatty()
+        self._grace_secs = grace_secs
+        self._interval_secs = interval_secs
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._stopped = False
+        self._drawn = False
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        if not self._enabled:
+            return
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        if self._stop_event.wait(self._grace_secs):
+            return
+        idx = 0
+        while not self._stop_event.is_set():
+            frame = self.FRAMES[idx % len(self.FRAMES)]
+            idx += 1
+            with self._lock:
+                if self._stopped:
+                    return
+                try:
+                    sys.stderr.write(
+                        f"\r\x1b[2K\x1b[2m{frame} 󰚩 thinking… (Ctrl-C to cancel)\x1b[0m"
+                    )
+                    sys.stderr.flush()
+                    self._drawn = True
+                except OSError:
+                    return
+            if self._stop_event.wait(self._interval_secs):
+                return
+
+    def stop(self) -> None:
+        if not self._enabled:
+            return
+        self._stop_event.set()
+        with self._lock:
+            if self._stopped:
+                return
+            self._stopped = True
+            if self._drawn:
+                try:
+                    sys.stderr.write("\r\x1b[2K")
+                    sys.stderr.flush()
+                except OSError:
+                    pass
+                self._drawn = False
 
 
 def main() -> int:
@@ -67,10 +127,12 @@ def main() -> int:
         data=json.dumps(body).encode("utf-8"),
         headers=headers,
     )
+    spinner = ThinkingSpinner()
+    spinner.start()
+    wrote_any = False
+    ended_with_nl = False
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_SECS) as resp:
-            wrote_any = False
-            ended_with_nl = False
             for raw_line in resp:
                 line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line or not line.startswith("data:"):
@@ -84,25 +146,37 @@ def main() -> int:
                 except (json.JSONDecodeError, KeyError, IndexError, TypeError):
                     continue
                 if delta:
+                    spinner.stop()
                     sys.stdout.write(delta)
                     sys.stdout.flush()
                     wrote_any = True
                     ended_with_nl = delta.endswith("\n")
+            spinner.stop()
             if wrote_any and not ended_with_nl:
                 sys.stdout.write("\n")
                 sys.stdout.flush()
     except KeyboardInterrupt:
-        sys.stdout.write("\n")
+        spinner.stop()
+        if wrote_any and not ended_with_nl:
+            sys.stdout.write("\n")
+            sys.stdout.flush()
         return 130
     except urllib.error.URLError as err:
+        spinner.stop()
         sys.stderr.write(f"ai-ask: request to {BASE_URL} failed: {err}\n")
         return 1
     except Exception as err:
+        spinner.stop()
         sys.stderr.write(f"ai-ask: {err}\n")
         return 1
+    finally:
+        spinner.stop()
 
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)

@@ -24,18 +24,22 @@ def main() -> int:
         env = {"input": os.environ.get("MARE_INPUT", "")}
 
     prompt = (env.get("input") or "").strip()
-    if not prompt:
-        return 0
-
+    intent = (env.get("intent") or "").strip()
     ctx = env.get("context") or {}
     os_name = ctx.get("os", "macos-bsd")
     arch = ctx.get("arch", "")
     cwd = env.get("cwd") or ctx.get("cwd") or os.getcwd()
     last_exit = env.get("last_exit")
-    last_cmd = env.get("last_command")
+    last_cmd = (env.get("last_command") or "").strip()
     entries = ctx.get("entries") or []
     targets = ctx.get("targets") or []
     history = ctx.get("recent_history") or []
+
+    fix_mode = (intent == "fix_last_command" and bool(last_cmd)) or (
+        not prompt and bool(last_cmd) and last_exit not in (None, 0)
+    )
+    if not prompt and not fix_mode:
+        return 0
 
     ctx_lines = [f"os: {os_name} ({arch})", f"cwd: {cwd}"]
     if entries:
@@ -47,13 +51,30 @@ def main() -> int:
     if last_cmd:
         ctx_lines.append(f"last_command (exit {last_exit}): {last_cmd}")
 
-    system = (
-        f"You are an expert {os_name} shell command generator. "
-        "Output ONLY the exact POSIX/Bash shell command to fulfill the user's request. "
-        "Never include explanations, prose, comments, or markdown code fences. "
-        "Prefer exact flags compatible with the target OS (BSD vs GNU) and project targets when relevant."
-    )
-    user = "\n".join(ctx_lines) + f"\n\nrequest: {prompt}"
+    if fix_mode:
+        system = (
+            f"You are an expert {os_name} shell command debugger and fixer. "
+            "The user's previous command failed. "
+            "Output ONLY a single corrected POSIX/Bash shell command to fix the failure. "
+            "Never include explanations, prose, comments, or markdown code fences. "
+            "Prefer exact flags compatible with the target OS (BSD vs GNU) and project targets when relevant."
+        )
+        exit_str = "unknown" if last_exit is None else str(last_exit)
+        fix_request = (
+            f"The previous command failed (exit {exit_str}): {last_cmd}\n"
+            "Output ONLY a single corrected POSIX/Bash shell command."
+        )
+        if prompt:
+            fix_request += f"\nAdditional context from user: {prompt}"
+        user = "\n".join(ctx_lines) + f"\n\n{fix_request}"
+    else:
+        system = (
+            f"You are an expert {os_name} shell command generator. "
+            "Output ONLY the exact POSIX/Bash shell command to fulfill the user's request. "
+            "Never include explanations, prose, comments, or markdown code fences. "
+            "Prefer exact flags compatible with the target OS (BSD vs GNU) and project targets when relevant."
+        )
+        user = "\n".join(ctx_lines) + f"\n\nrequest: {prompt}"
 
     body = {
         "model": MODEL,
@@ -78,6 +99,8 @@ def main() -> int:
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_SECS) as resp:
             payload = json.loads(resp.read().decode("utf-8"))
+    except KeyboardInterrupt:
+        return 130
     except urllib.error.URLError as err:
         sys.stderr.write(f"ai-prefill: request to {BASE_URL} failed: {err}\n")
         return 1
@@ -105,4 +128,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130)
